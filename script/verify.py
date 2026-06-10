@@ -1,5 +1,4 @@
-from eth_utils import to_wei, to_bytes
-from moccasin.boa_tools import VyperContract
+from eth_utils import to_bytes
 from moccasin.config import get_active_network
 
 from contracts import snek_token

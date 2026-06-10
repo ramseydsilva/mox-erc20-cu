@@ -49,9 +49,9 @@ class TokenStateFuzzer(RuleBasedStateMachine):
         total_supply = self.contract.totalSupply()
         for address in self.minters:
             balance = self.contract.balanceOf(address)
-            assert (
-                balance <= total_supply
-            ), f"Address {address} balance exceeds total supply"
+            assert balance <= total_supply, (
+                f"Address {address} balance exceeds total supply"
+            )
 
 
 token_state_fuzzer = TokenStateFuzzer.TestCase
