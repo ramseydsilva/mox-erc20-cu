@@ -1,4 +1,22 @@
+[networks.anvil]
+url = "http://127.0.0.1:8545"
+#is_zksync = true
+prompt_live = false
+save_to_db = false
+
 [networks.zksync]
 url = "http://127.0.0.1:8011"
 is_zksync = true
 prompt_live = false
+
+[project]
+name = "12-mox-erc20-cu"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["snekmate==0.1.1"]
+src = "contracts"
+
+[tool.moccasin.project]
+src = "contracts"
