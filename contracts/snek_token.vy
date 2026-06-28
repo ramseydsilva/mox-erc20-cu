@@ -45,15 +45,3 @@ def __init__(initial_supply: uint256):
     ow.__init__()
     erc20.__init__(NAME, SYMBOL, DECIMALS, NAME, EIP712_VERSOIN)
     erc20._mint(msg.sender, initial_supply)
-
-
-# This is a bug! Remove it (but our stateful tests should catch it!)
-@external
-def super_mint():
-    # We forget to update the total supply!
-    # self.totalSupply += amount
-    amount: uint256 = as_wei_value(100, "ether")
-    erc20.balanceOf[msg.sender] = erc20.balanceOf[msg.sender] + amount
-    log IERC20.Transfer(
-        sender=empty(address), receiver=msg.sender, value=amount
-    )

@@ -3,6 +3,8 @@ url = "http://127.0.0.1:8545"
 #is_zksync = true
 prompt_live = false
 save_to_db = false
+default_account_name = "anvil1"
+unsafe_password_file = "~/.moccasin/password1"
 
 [networks.zksync]
 url = "http://127.0.0.1:8011"
@@ -17,6 +19,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["snekmate==0.1.1"]
 src = "contracts"
+dot_env = ".env"
+
+[networks.sepolia]
+url = "$SEPOLIA_RPC_URL"
+save_to_db = false
 
 [tool.moccasin.project]
 src = "contracts"
