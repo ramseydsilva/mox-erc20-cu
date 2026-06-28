@@ -1,14 +1,10 @@
 """The facilitator: the "verify + settle" role in x402.
 
-In real x402 the facilitator is often a separate service (e.g. Coinbase's) that
-the resource server calls to validate and broadcast a signed payment. Here it's
-a small in-process component the seller agent uses to decide whether an
-``X-PAYMENT`` actually satisfies its ``PaymentRequirements``, by reading the
-chain.
-
-It enforces the checks a real one must: right token, right recipient, right (or
-greater) amount, a confirmed on-chain transfer, and — critically — a replay
-guard so the same payment can't be spent twice.
+With EIP-3009 the heavy lifting moves on-chain: the facilitator submits the
+buyer's signed authorization via ``transferWithAuthorization`` and the **token
+contract** enforces signature validity, the replay guard (nonce), and the time
+window. The facilitator's job is therefore to (a) check the authorization
+matches what was quoted, and (b) submit it — paying the gas itself.
 """
 
 from __future__ import annotations
@@ -27,14 +23,14 @@ class VerificationResult:
 
 
 class Facilitator:
-    def __init__(self, chain: ChainClient):
+    def __init__(self, chain: ChainClient, submitter: str):
         self._chain = chain
-        self._spent: set[str] = set()  # tx hashes already redeemed (replay guard)
+        self._submitter = submitter  # who broadcasts + pays gas (the seller)
 
     def verify_and_settle(
         self, payment: PaymentPayload, requirements: PaymentRequirements
     ) -> VerificationResult:
-        # 1. The payment must describe the same deal the server quoted.
+        # 1. The authorization must describe the same deal the server quoted.
         if payment.scheme != requirements.scheme:
             return VerificationResult(False, "scheme mismatch")
         if payment.chain_id != requirements.chain_id:
@@ -46,29 +42,34 @@ class Facilitator:
         if payment.amount < requirements.max_amount_required:
             return VerificationResult(False, "amount below price")
 
-        # 2. Replay guard: a given on-chain transfer can only be redeemed once.
-        if payment.tx_hash in self._spent:
-            return VerificationResult(False, "payment already redeemed (replay)")
+        # 2. Submit the signed authorization on-chain. The token contract
+        #    verifies the signature, rejects reused nonces, and enforces the
+        #    validity window; a violation reverts and surfaces here.
+        try:
+            tx_hash = self._chain.transfer_with_authorization(
+                requirements.asset, self._submitter, payment
+            )
+        except Exception as exc:  # noqa: BLE001 - surface any settlement failure
+            return VerificationResult(False, _clean_reason(exc))
 
-        # 3. The transfer must actually exist on-chain and match the claim.
-        transfer = self._chain.get_transfer(payment.tx_hash, requirements.asset)
-        if transfer is None:
-            return VerificationResult(False, "no matching on-chain transfer found")
-        if transfer.receiver.lower() != requirements.pay_to.lower():
-            return VerificationResult(False, "on-chain recipient mismatch")
-        if transfer.sender.lower() != payment.payer.lower():
-            return VerificationResult(False, "on-chain payer mismatch")
-        if transfer.value < requirements.max_amount_required:
-            return VerificationResult(False, "on-chain amount below price")
-
-        # 4. Settled. Burn the tx hash so it can't be reused.
-        self._spent.add(payment.tx_hash)
+        # 3. Settled.
         receipt = SettlementReceipt(
             success=True,
-            tx_hash=payment.tx_hash,
-            payer=transfer.sender,
-            amount=transfer.value,
+            tx_hash=tx_hash,
+            payer=payment.payer,
+            amount=payment.amount,
             asset_symbol=requirements.asset_symbol,
             network=requirements.network,
         )
         return VerificationResult(True, "settled", receipt)
+
+
+def _clean_reason(exc: Exception) -> str:
+    """Pull a human-readable revert reason out of a chain exception."""
+    message = str(exc)
+    if "snek:" in message:
+        # keep just the contract's revert string
+        start = message.index("snek:")
+        end = message.find("'", start)
+        return message[start:end] if end != -1 else message[start:]
+    return f"settlement failed: {message[:160]}"

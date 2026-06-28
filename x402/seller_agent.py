@@ -29,12 +29,23 @@ PRICE_WEI = 10 * 10**18  # 10 SNEK
 
 
 class SellerConfig:
-    def __init__(self, chain, token_address: str, wallet: str, asset_symbol: str):
-        self.facilitator = Facilitator(chain)
+    def __init__(
+        self,
+        chain,
+        token_address: str,
+        wallet: str,
+        asset_symbol: str,
+        eip712_name: str,
+        eip712_version: str = "1",
+    ):
+        # The seller submits the buyer's signed authorization and pays the gas.
+        self.facilitator = Facilitator(chain, submitter=wallet)
         self.token_address = token_address
         self.wallet = wallet
         self.asset_symbol = asset_symbol
         self.chain_id = chain.chain_id
+        self.eip712_name = eip712_name
+        self.eip712_version = eip712_version
 
     def requirements(self) -> PaymentRequirements:
         return PaymentRequirements(
@@ -47,6 +58,8 @@ class SellerConfig:
             max_amount_required=PRICE_WEI,
             resource=RESOURCE_PATH,
             description="One premium market-insight report, machine-readable.",
+            eip712_name=self.eip712_name,
+            eip712_version=self.eip712_version,
         )
 
     def deliver(self) -> dict:
@@ -89,13 +102,15 @@ def _make_handler(config: SellerConfig, log):
                 self._json(402, {"accepts": [requirements.to_json()]})
                 return
 
-            # Payment presented -> verify it on-chain and settle.
+            # Payment presented -> submit the signed authorization and settle.
             try:
                 payment = decode_payment_header(payment_header)
             except Exception:
                 self._json(400, {"error": "malformed X-PAYMENT header"})
                 return
 
+            log("seller", "submitting buyer's signed authorization on-chain "
+                "(seller pays gas)")
             result = config.facilitator.verify_and_settle(payment, requirements)
             if not result.ok:
                 log("seller", f"payment rejected: {result.reason}")
@@ -103,7 +118,7 @@ def _make_handler(config: SellerConfig, log):
                                  "accepts": [requirements.to_json()]})
                 return
 
-            log("seller", f"payment verified on-chain (tx {payment.tx_hash[:14]}…); "
+            log("seller", f"settled on-chain (tx {result.receipt.tx_hash[:14]}…); "
                 "delivering resource")
             self._json(
                 200,

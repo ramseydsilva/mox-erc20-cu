@@ -1,10 +1,13 @@
-"""Unit tests for the x402 demo.
+"""Agent-layer tests for the x402 demo (EIP-3009 settlement).
 
 These run against the in-memory FakeChainClient, so they need no anvil node and
-stay fast. They cover the wire codec and the facilitator's verification rules
-(the security-relevant part): correct settlement, underpayment, wrong recipient,
-forged tx, and replay.
+no real signatures (signature validity is the contract's job, covered by
+tests/test_eip3009.py). They cover the wire codec and the facilitator's
+orchestration: field checks, settlement, and the failures the chain surfaces
+(replay, expiry).
 """
+
+import time
 
 import pytest
 
@@ -21,6 +24,7 @@ from x402.types import (
 TOKEN = "0xToken"
 SELLER = "0xSeller"
 BUYER = "0xBuyer"
+SUBMITTER = "0xSeller"  # the seller submits + pays gas
 PRICE = 10 * 10**18
 
 
@@ -43,35 +47,35 @@ def requirements():
         max_amount_required=PRICE,
         resource="/insight",
         description="test resource",
+        eip712_name="snek_token",
+        eip712_version="1",
     )
 
 
-def _pay(chain, requirements, amount=PRICE, payer=BUYER, to=None):
-    to = to or requirements.pay_to
-    tx_hash = chain.transfer(TOKEN, payer, to, amount)
+def _payment(requirements, *, amount=PRICE, payer=BUYER, to=None, nonce="0x01",
+             valid_before=None):
     return PaymentPayload(
         scheme=requirements.scheme,
         chain_id=requirements.chain_id,
         asset=requirements.asset,
         payer=payer,
-        pay_to=to,
+        pay_to=to or requirements.pay_to,
         amount=amount,
-        tx_hash=tx_hash,
+        valid_after=0,
+        valid_before=valid_before or int(time.time()) + 600,
+        nonce=nonce,
+        signature="0x" + "11" * 65,
     )
 
 
 def test_header_roundtrip(requirements):
-    payload = PaymentPayload(
-        scheme=SCHEME, chain_id=31337, asset=TOKEN, payer=BUYER,
-        pay_to=SELLER, amount=PRICE, tx_hash="0xabc",
-    )
+    payload = _payment(requirements)
     assert decode_payment_header(encode_payment_header(payload)) == payload
 
 
 def test_successful_settlement(chain, requirements):
-    fac = Facilitator(chain)
-    payment = _pay(chain, requirements)
-    result = fac.verify_and_settle(payment, requirements)
+    fac = Facilitator(chain, submitter=SUBMITTER)
+    result = fac.verify_and_settle(_payment(requirements), requirements)
     assert result.ok
     assert result.receipt.success
     assert result.receipt.amount == PRICE
@@ -79,36 +83,41 @@ def test_successful_settlement(chain, requirements):
 
 
 def test_underpayment_rejected(chain, requirements):
-    fac = Facilitator(chain)
-    payment = _pay(chain, requirements, amount=PRICE - 1)
-    result = fac.verify_and_settle(payment, requirements)
+    fac = Facilitator(chain, submitter=SUBMITTER)
+    result = fac.verify_and_settle(_payment(requirements, amount=PRICE - 1), requirements)
     assert not result.ok
     assert "amount" in result.reason
 
 
 def test_wrong_recipient_rejected(chain, requirements):
-    fac = Facilitator(chain)
-    payment = _pay(chain, requirements, to="0xAttacker")
-    result = fac.verify_and_settle(payment, requirements)
+    fac = Facilitator(chain, submitter=SUBMITTER)
+    result = fac.verify_and_settle(_payment(requirements, to="0xAttacker"), requirements)
     assert not result.ok
+    assert "recipient" in result.reason
 
 
-def test_forged_tx_hash_rejected(chain, requirements):
-    fac = Facilitator(chain)
-    payment = PaymentPayload(
-        scheme=SCHEME, chain_id=31337, asset=TOKEN, payer=BUYER,
-        pay_to=SELLER, amount=PRICE, tx_hash="0xdeadbeef",
-    )
+def test_wrong_chain_rejected(chain, requirements):
+    fac = Facilitator(chain, submitter=SUBMITTER)
+    payment = _payment(requirements)
+    payment = PaymentPayload(**{**payment.to_json(), "chain_id": 1})
     result = fac.verify_and_settle(payment, requirements)
     assert not result.ok
-    assert "no matching" in result.reason
+    assert "chain" in result.reason
 
 
 def test_replay_rejected(chain, requirements):
-    fac = Facilitator(chain)
-    payment = _pay(chain, requirements)
+    fac = Facilitator(chain, submitter=SUBMITTER)
+    payment = _payment(requirements, nonce="0xabcd")
     assert fac.verify_and_settle(payment, requirements).ok
-    # Re-presenting the same paid tx must fail.
+    # Re-submitting the same signed authorization (same nonce) must fail.
     replayed = fac.verify_and_settle(payment, requirements)
     assert not replayed.ok
-    assert "replay" in replayed.reason
+    assert "already used" in replayed.reason
+
+
+def test_expired_authorization_rejected(chain, requirements):
+    fac = Facilitator(chain, submitter=SUBMITTER)
+    payment = _payment(requirements, valid_before=int(time.time()) - 1)
+    result = fac.verify_and_settle(payment, requirements)
+    assert not result.ok
+    assert "expired" in result.reason
