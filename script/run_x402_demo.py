@@ -129,12 +129,15 @@ def main() -> int:
 
     # --- bonus: prove the on-chain replay guard --------------------------
     banner("Replay attempt (re-sending the same signed authorization)")
-    replay = requests.get(
-        server.base_url + RESOURCE_PATH,
-        headers={"X-PAYMENT": buyer.last_payment_header},
-        timeout=10,
-    )
-    log("sys", f"HTTP {replay.status_code}: {replay.json().get('error')}")
+    if not buyer.last_payment_header:
+        log("sys", "no signed authorization captured; skipping replay demo")
+    else:
+        replay = requests.get(
+            server.base_url + RESOURCE_PATH,
+            headers={"X-PAYMENT": buyer.last_payment_header},
+            timeout=10,
+        )
+        log("sys", f"HTTP {replay.status_code}: {replay.json().get('error')}")
 
     server.stop()
     banner("Demo complete.")

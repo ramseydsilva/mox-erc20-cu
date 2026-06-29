@@ -43,8 +43,10 @@ class Facilitator:
             return VerificationResult(False, "amount below price")
 
         # 2. Submit the signed authorization on-chain. The token contract
-        #    verifies the signature, rejects reused nonces, and enforces the
-        #    validity window; a violation reverts and surfaces here.
+        #    verifies the signature, rejects reused nonces (the replay guard),
+        #    and enforces the validity window; a violation reverts and surfaces
+        #    here. This makes replay protection authoritative on-chain rather
+        #    than in-process, so it's inherently safe across request threads.
         try:
             tx_hash = self._chain.transfer_with_authorization(
                 requirements.asset, self._submitter, payment
