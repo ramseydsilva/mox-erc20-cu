@@ -1,0 +1,135 @@
+"""Tests for the Agent Payments Console backend.
+
+These drive the FastAPI route handlers directly against an in-memory
+FakeChainClient and a real (localhost) seller server — so they cover agent
+registration, the spending mandate (approve / deny by per-payment cap and by
+seller allowlist), settlement, and the on-chain replay rejection, all without
+an anvil node.
+"""
+
+import pytest
+from eth_account import Account
+
+import web.app as wa
+from web.agents import ONE, AgentRegistry
+from web.app import (
+    AppState,
+    CreateAgent,
+    Fund,
+    Pay,
+    PolicyUpdate,
+    create_agent,
+    fund_agent,
+    get_state,
+    pay,
+    replay,
+    update_policy,
+)
+from x402.chain import FakeChainClient
+from x402.seller_agent import SellerConfig, SellerServer
+
+
+@pytest.fixture
+def app_state():
+    deployer = Account.create().address
+    seller = Account.create().address
+    token = Account.create().address  # any valid address; fake chain keys on it
+    chain = FakeChainClient(chain_id=31337, token=token)
+    chain.credit(deployer, 1_000_000 * ONE)
+    config = SellerConfig(chain, token, seller, asset_symbol="SNEK",
+                          eip712_name="snek_token")
+    server = SellerServer(config, log=lambda *a: None).start()
+    state = AppState(chain, token, deployer, seller, config, server,
+                     AgentRegistry(), anvil=None)
+    wa.state = state
+    try:
+        yield state
+    finally:
+        server.stop()
+        wa.state = None
+
+
+def _funded_agent(amount=100):
+    agent = create_agent(CreateAgent(name="Research Bot"))
+    fund_agent(agent["id"], Fund(amount=amount))
+    return agent["id"]
+
+
+def test_state_exposes_seller_and_token(app_state):
+    st = get_state()
+    assert st["seller"]["price"] == 10 * ONE
+    assert st["token"] == app_state.token
+
+
+def test_register_and_fund(app_state):
+    agent = create_agent(CreateAgent(name="Research Bot"))
+    assert agent["balances"]["snek"] == 0
+    assert agent["balances"]["eth"] == 0  # gasless from birth
+
+    funded = fund_agent(agent["id"], Fund(amount=100))
+    assert funded["balances"]["snek"] == 100 * ONE
+    assert funded["balances"]["eth"] == 0  # still no ETH
+
+
+def test_payment_within_mandate_settles(app_state):
+    aid = _funded_agent()
+    update_policy(aid, PolicyUpdate(max_per_payment=25, daily_cap=50))
+
+    res = pay(aid, Pay())
+
+    assert res["status"] == "settled"
+    assert res["paid_amount"] == 10 * ONE
+    assert res["resource"]["report"]
+    assert res["agent"]["balances"]["snek"] == 90 * ONE
+    assert res["agent"]["balances"]["eth"] == 0  # never paid gas
+    assert res["agent"]["spent"] == 10 * ONE
+
+
+def test_payment_over_per_payment_cap_is_denied(app_state):
+    aid = _funded_agent()
+    update_policy(aid, PolicyUpdate(max_per_payment=5, daily_cap=50))  # below price
+
+    res = pay(aid, Pay())
+
+    assert res["status"] == "denied"
+    assert "exceeds max per payment" in res["reason"]
+    # No spend, balance intact — it never signed.
+    assert res["agent"]["balances"]["snek"] == 100 * ONE
+    assert res["agent"]["spent"] == 0
+
+
+def test_payment_off_allowlist_is_denied(app_state):
+    aid = _funded_agent()
+    update_policy(aid, PolicyUpdate(
+        max_per_payment=25, daily_cap=100,
+        allowed_sellers=["0x000000000000000000000000000000000000dEaD"],
+    ))
+
+    res = pay(aid, Pay())
+
+    assert res["status"] == "denied"
+    assert "allowlist" in res["reason"]
+
+
+def test_daily_cap_blocks_second_payment(app_state):
+    aid = _funded_agent()
+    update_policy(aid, PolicyUpdate(max_per_payment=10, daily_cap=10))
+
+    first = pay(aid, Pay())
+    second = pay(aid, Pay())
+
+    assert first["status"] == "settled"
+    assert second["status"] == "denied"
+    assert "daily cap" in second["reason"]
+
+
+def test_replay_is_rejected(app_state):
+    aid = _funded_agent()
+    update_policy(aid, PolicyUpdate(max_per_payment=25, daily_cap=50))
+    pay(aid, Pay())
+
+    res = replay(aid, Pay())
+
+    assert res["status"] == "rejected"
+    assert res["http_status"] == 402
+    assert "already used" in res["reason"]

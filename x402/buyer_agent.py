@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from typing import Callable, Optional
 
 import requests
 
@@ -39,12 +40,21 @@ class PaymentDeclined(RuntimeError):
 
 
 class BuyerAgent:
-    def __init__(self, account, log=print, validity_seconds: int = 600):
+    def __init__(
+        self,
+        account,
+        log=print,
+        validity_seconds: int = 600,
+        payment_guard: Optional[Callable[[PaymentRequirements], Optional[str]]] = None,
+    ):
         # `account` is an eth_account LocalAccount — it holds the signing key.
         self._account = account
         self.wallet = account.address
         self._log = log
         self._validity_seconds = validity_seconds
+        # Called with the quoted requirements before signing; return a reason
+        # string to refuse (e.g. a spending-policy violation), or None to allow.
+        self._payment_guard = payment_guard
         self.last_payment_header: str | None = None  # for the replay demo
 
     def fetch(self, base_url: str, path: str, max_attempts: int = 2) -> PurchaseOutcome:
@@ -77,9 +87,14 @@ class BuyerAgent:
                     "buyer",
                     f"402 received — price is "
                     f"{requirements.max_amount_required // 10**18} "
-                    f"{requirements.asset_symbol}; signing authorization "
-                    "(no gas, no tx)",
+                    f"{requirements.asset_symbol}",
                 )
+                # Enforce the operator's spending mandate before signing.
+                if self._payment_guard is not None:
+                    reason = self._payment_guard(requirements)
+                    if reason:
+                        raise PaymentDeclined(f"policy: {reason}")
+                self._log("buyer", "signing authorization (no gas, no tx)")
                 headers["X-PAYMENT"] = self._authorize(requirements)
                 self.last_payment_header = headers["X-PAYMENT"]
                 continue
