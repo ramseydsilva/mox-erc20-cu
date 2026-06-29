@@ -108,6 +108,19 @@
               </div>
               <p class="hint">Tip: set <em>max per payment</em> below the price to watch the mandate refuse to sign.</p>
             </div>
+
+            <!-- Autonomous -->
+            <div class="card">
+              <h3>4 · Autonomous goal</h3>
+              <p class="muted">Hand the agent a goal in plain English. Claude
+              decides what to buy and pays — within the mandate.</p>
+              <label>Goal
+                <input id="goal-input" type="text"
+                  value="Buy a market insight if it costs 15 SNEK or less." />
+              </label>
+              <button class="btn btn-primary" id="goal-btn">Run agent autonomously</button>
+              <p class="hint">Needs <code>ANTHROPIC_API_KEY</code> on the server.</p>
+            </div>
           </div>
 
           <!-- Activity -->

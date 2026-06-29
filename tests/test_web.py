@@ -17,6 +17,7 @@ from web.app import (
     AppState,
     CreateAgent,
     Fund,
+    Goal,
     Pay,
     PolicyUpdate,
     create_agent,
@@ -24,6 +25,7 @@ from web.app import (
     get_state,
     pay,
     replay,
+    run_goal_endpoint,
     update_policy,
 )
 from x402.chain import FakeChainClient
@@ -130,6 +132,51 @@ def test_fund_rejects_invalid_amount(app_state, bad):
     with pytest.raises(HTTPException) as exc:
         fund_agent(aid, Fund(amount=bad))
     assert exc.value.status_code == 422
+
+
+def test_run_goal_drives_a_real_purchase(app_state, monkeypatch):
+    """The autonomous endpoint, with a scripted Claude client, buys through the
+    real settlement path and the mandate-enforced spend is recorded."""
+    import anthropic
+    from types import SimpleNamespace
+
+    def tool(name, inp, tid):
+        return SimpleNamespace(type="tool_use", name=name, input=inp, id=tid)
+
+    def resp(content):
+        return SimpleNamespace(content=content, stop_reason="tool_use")
+
+    script = [
+        resp([tool("get_status", {}, "a")]),
+        resp([tool("buy", {"resource": "/insight"}, "b")]),
+        resp([tool("done", {"summary": "Bought the insight."}, "c")]),
+    ]
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            self.messages = SimpleNamespace(create=lambda **kw: script.pop(0))
+
+    monkeypatch.setattr(anthropic, "Anthropic", FakeClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    aid = _funded_agent()
+    update_policy(aid, PolicyUpdate(max_per_payment=25, daily_cap=50))
+
+    out = run_goal_endpoint(aid, Goal(goal="Buy an insight if it's 15 SNEK or less."))
+
+    assert out["result"]["status"] == "completed"
+    assert out["agent"]["balances"]["snek"] == 90 * ONE  # really settled on-chain
+    assert out["agent"]["balances"]["eth"] == 0  # still gasless
+    assert out["agent"]["spent"] == 10 * ONE  # mandate spend recorded
+
+
+def test_run_goal_requires_api_key(app_state, monkeypatch):
+    from fastapi import HTTPException
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    aid = _funded_agent()
+    with pytest.raises(HTTPException) as exc:
+        run_goal_endpoint(aid, Goal(goal="anything"))
+    assert exc.value.status_code == 503
 
 
 def test_replay_is_rejected(app_state):

@@ -112,6 +112,7 @@ function renderAgent(agent) {
   $("#policy-btn").onclick = () => savePolicy(agent.id);
   $("#buy-btn").onclick = () => buy(agent.id);
   $("#replay-btn").onclick = () => replay(agent.id);
+  $("#goal-btn").onclick = () => runGoal(agent.id);
 }
 
 function renderActivity(activity) {
@@ -172,6 +173,26 @@ async function buy(id) {
   } finally {
     btn.disabled = false;
     btn.textContent = "Have agent buy";
+  }
+}
+
+async function runGoal(id) {
+  const btn = $("#goal-btn");
+  const goal = $("#goal-input").value.trim();
+  if (!goal) return;
+  btn.disabled = true;
+  btn.textContent = "Agent is working…";
+  try {
+    const res = await api("POST", `/api/agents/${id}/run-goal`, { goal });
+    renderAgent(res.agent);
+    const r = res.result || {};
+    toast(r.status === "completed" ? "Agent finished the goal" : "Agent stopped",
+          r.status === "completed" ? "ok" : "err");
+  } catch (err) {
+    toast(err.message, "err");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run agent autonomously";
   }
 }
 

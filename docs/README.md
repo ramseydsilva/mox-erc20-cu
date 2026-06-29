@@ -61,7 +61,8 @@ contracts/snek_token.vy   SNEK ERC-20 + EIP-3009 (the settlement token)
 x402/                     the protocol layer (types, eip3009 signing, chain
                           client, facilitator, buyer/seller agents)
 web/                      the console: FastAPI backend + agent registry/mandate
-                          + the single-page UI
+                          + the single-page UI; autonomous.py is the Claude-driven
+                          buyer loop (goal in, autonomous purchases out)
 script/run_x402_demo.py   the command-line demo
 tests/                    boa contract tests + fake-chain agent/console tests
 Dockerfile                the deployable image (Python + anvil + compiled token)

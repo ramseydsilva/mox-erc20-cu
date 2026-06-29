@@ -13,6 +13,7 @@ adds the registration/mandate layer and the HTTP surface.
 from __future__ import annotations
 
 import math
+import os
 import socket
 import subprocess
 import sys
@@ -148,6 +149,10 @@ class Pay(BaseModel):
     path: str = RESOURCE_PATH
 
 
+class Goal(BaseModel):
+    goal: str
+
+
 # ---------------------------------------------------------------------------
 # Views / helpers
 # ---------------------------------------------------------------------------
@@ -239,6 +244,48 @@ def update_policy(agent_id: str, body: PolicyUpdate):
     return _agent_view(agent)
 
 
+def _run_purchase(s: AppState, agent, path: str, emit) -> dict:
+    """Execute one x402 purchase for an agent, enforcing the mandate before
+    signing. ``emit(actor, text)`` logs each step. Shared by the /pay endpoint
+    and the autonomous agent loop. Returns a result dict (no events list)."""
+
+    def guard(requirements):
+        decision = s.registry.evaluate(agent, requirements)
+        if decision.allowed:
+            emit("policy", "approved by mandate")
+            return None
+        emit("policy", f"DENIED by mandate: {decision.reason}")
+        return decision.reason
+
+    buyer = BuyerAgent(
+        agent.account,
+        log=emit,
+        validity_seconds=agent.policy.validity_seconds,
+        payment_guard=guard,
+    )
+    # Serialize this agent's payments: the mandate check (which reads `spent`)
+    # and `record_spend` happen under one lock, so two concurrent buys can't
+    # both pass evaluation and overshoot the daily cap.
+    with agent.payment_lock:
+        try:
+            outcome = buyer.fetch(s.seller_server.base_url, path)
+        except PaymentDeclined as exc:
+            msg = str(exc)
+            status = "denied" if msg.startswith("policy:") else "failed"
+            return {"status": status, "reason": msg}
+
+        s.registry.record_spend(agent, outcome.paid_amount)
+    agent.last_payment_header = buyer.last_payment_header
+    emit("seller", f"submitted authorization on-chain, paid gas "
+         f"(tx {outcome.tx_hash[:12]}…)")
+    return {
+        "status": "settled",
+        "tx_hash": outcome.tx_hash,
+        "paid_amount": outcome.paid_amount,
+        "resource": outcome.resource,
+    }
+
+
 @app.post("/api/agents/{agent_id}/pay")
 def pay(agent_id: str, body: Pay):
     s = _state()
@@ -248,47 +295,77 @@ def pay(agent_id: str, body: Pay):
 
     events: list[dict] = []
 
-    def cap(actor: str, text: str) -> None:
+    def emit(actor: str, text: str) -> None:
         events.append(agent.log(actor, text).to_json())
 
-    def guard(requirements):
-        decision = s.registry.evaluate(agent, requirements)
-        if decision.allowed:
-            cap("policy", "approved by mandate")
-            return None
-        cap("policy", f"DENIED by mandate: {decision.reason}")
-        return decision.reason
+    result = _run_purchase(s, agent, body.path, emit)
+    return {**result, "events": events, "agent": _agent_view(agent)}
 
-    buyer = BuyerAgent(
-        agent.account,
-        log=cap,
-        validity_seconds=agent.policy.validity_seconds,
-        payment_guard=guard,
+
+@app.post("/api/agents/{agent_id}/run-goal")
+def run_goal_endpoint(agent_id: str, body: Goal):
+    """Hand the agent a natural-language goal and let Claude pursue it
+    autonomously — deciding what to buy and paying, with the mandate enforced
+    before every signature."""
+    s = _state()
+    agent = s.registry.get(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise HTTPException(
+            503,
+            "ANTHROPIC_API_KEY is not set — the autonomous agent needs it to "
+            "reason with Claude. Set it in the server environment.",
+        )
+
+    def services_fn() -> dict:
+        req = s.seller_config.requirements()
+        return {
+            "services": [
+                {
+                    "resource": RESOURCE_PATH,
+                    "price_snek": req.max_amount_required / ONE,
+                    "description": req.description,
+                    "seller": s.seller_wallet,
+                }
+            ]
+        }
+
+    def status_fn() -> dict:
+        balance = s.chain.balance_of(s.token, agent.address)
+        p = agent.policy
+        return {
+            "balance_snek": balance / ONE,
+            "eth": s.chain.native_balance(agent.address),
+            "spent_snek": agent.spent / ONE,
+            "mandate": {
+                "max_per_payment_snek": p.max_per_payment / ONE,
+                "daily_cap_snek": p.daily_cap / ONE,
+                "remaining_today_snek": max(p.daily_cap - agent.spent, 0) / ONE,
+                "allowed_sellers": p.allowed_sellers or "any",
+            },
+        }
+
+    def buy_fn(resource: str) -> dict:
+        result = _run_purchase(s, agent, resource, agent.log)
+        out = {"status": result["status"]}
+        if "reason" in result:
+            out["reason"] = result["reason"]
+        if result["status"] == "settled":
+            out["paid_snek"] = result["paid_amount"] / ONE
+            out["resource"] = result["resource"]
+        return out
+
+    from web.autonomous import run_goal
+
+    result = run_goal(
+        goal=body.goal,
+        services_fn=services_fn,
+        status_fn=status_fn,
+        buy_fn=buy_fn,
+        log=agent.log,
     )
-    # Serialize this agent's payments: the mandate check (which reads `spent`)
-    # and `record_spend` happen under one lock, so two concurrent buys can't
-    # both pass evaluation and overshoot the daily cap.
-    with agent.payment_lock:
-        try:
-            outcome = buyer.fetch(s.seller_server.base_url, body.path)
-        except PaymentDeclined as exc:
-            msg = str(exc)
-            status = "denied" if msg.startswith("policy:") else "failed"
-            return {"status": status, "reason": msg, "events": events,
-                    "agent": _agent_view(agent)}
-
-        s.registry.record_spend(agent, outcome.paid_amount)
-    agent.last_payment_header = buyer.last_payment_header
-    cap("seller", f"submitted authorization on-chain, paid gas "
-        f"(tx {outcome.tx_hash[:12]}…)")
-    return {
-        "status": "settled",
-        "tx_hash": outcome.tx_hash,
-        "paid_amount": outcome.paid_amount,
-        "resource": outcome.resource,
-        "events": events,
-        "agent": _agent_view(agent),
-    }
+    return {"result": result, "agent": _agent_view(agent)}
 
 
 @app.post("/api/agents/{agent_id}/replay")
@@ -335,8 +412,6 @@ def index():
 
 
 def main():
-    import os
-
     import uvicorn
 
     # Bind to 0.0.0.0 in a container (set AIWALLET_HOST=0.0.0.0); defaults to

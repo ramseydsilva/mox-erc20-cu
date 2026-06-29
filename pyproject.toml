@@ -5,6 +5,7 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "anthropic>=0.113.0",
     "fastapi>=0.138.1",
     "mamushi>=0.0.3",
     "moccasin>=0.4.0",
