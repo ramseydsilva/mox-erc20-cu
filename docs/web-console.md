@@ -1,5 +1,9 @@
 # Agent Payments Console (web interface)
 
+> This is the backend/API and deployment **reference**. For the product concept,
+> the screen-by-screen UI walkthrough, the token/protocol layer, and the design
+> rationale, read the flagship guide: [`web-ui.md`](web-ui.md).
+
 A browser UI for the x402 demo, built from the perspective of a human operator
 who wants to **register an AI agent and authorize it to make payments**. It
 turns the command-line demo into an interactive product:
