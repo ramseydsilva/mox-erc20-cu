@@ -114,6 +114,22 @@ The seller's `/insight` service is listed with its price. **Have agent buy**
 kicks off the full x402 flow. **Attempt replay** re-sends the agent's last signed
 authorization to demonstrate that it is rejected on-chain.
 
+### 4 · Autonomous goal
+
+Instead of clicking *buy* yourself, give the agent a goal in plain English
+(e.g. *"Buy a market insight if it costs 15 SNEK or less"*) and **Run agent
+autonomously**. A Claude-driven loop (Claude Opus 4.8, adaptive thinking) then
+decides what to do: it inspects the marketplace and its own wallet/mandate,
+reasons about whether a purchase fits the goal and the limits, and — if so —
+drives the same x402 settlement. Its reasoning streams into the activity feed
+alongside the payment steps.
+
+The mandate is still enforced **before any signature**: the autonomous `buy`
+routes through the exact same settlement path as the manual button, so the agent
+cannot exceed the limits you set no matter what it decides. (This needs
+`ANTHROPIC_API_KEY` set on the server; without it the action returns a clear
+503.)
+
 ### Activity feed
 
 A live, colour-coded transcript of everything the agent and its counterparties
@@ -124,6 +140,7 @@ do, newest at the bottom. Each line is tagged by actor:
 | **buyer** | the agent | `GET /insight`, `402 received`, `signing authorization (no gas, no tx)` |
 | **policy** | the mandate check | `approved by mandate` / `DENIED by mandate: amount 10 SNEK exceeds max per payment 5 SNEK` |
 | **seller** | the service | `submitted authorization on-chain, paid gas (tx 0x…)` |
+| **agent** | the autonomous Claude loop | `💭 10 SNEK is within budget — buying`, `✅ done — bought the insight` |
 | **system** | the console | `funded with 100 SNEK`, `mandate updated` |
 
 Denials and rejections render in red so the safety behaviour is obvious on

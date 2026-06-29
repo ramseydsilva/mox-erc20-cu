@@ -13,6 +13,7 @@
   --seller: #d29922;
   --policy: #bc8cff;
   --system: #8b949e;
+  --agent: #3fb950;
   --radius: 12px;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
 }
@@ -178,6 +179,7 @@ body {
 .actor-seller { background: rgba(210,153,34,.16); color: var(--seller); }
 .actor-policy { background: rgba(188,140,255,.16); color: var(--policy); }
 .actor-system { background: rgba(139,148,158,.16); color: var(--system); }
+.actor-agent { background: rgba(63,185,80,.16); color: var(--agent); }
 .ev-text { flex: 1; }
 .ev-deny { color: var(--danger); font-weight: 600; }
 
