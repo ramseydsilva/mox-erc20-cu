@@ -323,9 +323,15 @@ def index():
 
 
 def main():
+    import os
+
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    # Bind to 0.0.0.0 in a container (set AIWALLET_HOST=0.0.0.0); defaults to
+    # localhost for local runs.
+    host = os.environ.get("AIWALLET_HOST", "127.0.0.1")
+    port = int(os.environ.get("AIWALLET_PORT", "8000"))
+    uvicorn.run(app, host=host, port=port)
 
 
 if __name__ == "__main__":
