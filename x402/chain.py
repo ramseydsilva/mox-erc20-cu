@@ -64,6 +64,11 @@ class Web3ChainClient:
             )
         self.chain_id = self._w3.eth.chain_id
         self._accounts: dict[str, object] = {}  # checksum address -> LocalAccount
+        if not ARTIFACT_PATH.exists():
+            raise FileNotFoundError(
+                f"Token artifact not found at {ARTIFACT_PATH}. "
+                "Compile the contract first:  uv run mox compile"
+            )
         artifact = json.loads(ARTIFACT_PATH.read_text())
         self._abi = artifact["abi"]
         self._bytecode = artifact["bytecode"]
@@ -202,4 +207,9 @@ class FakeChainClient:
         return tx_hash
 
     def get_transfer(self, tx_hash: str, token: str) -> Optional[Transfer]:
-        return self._transfers.get(tx_hash)
+        # Mirror Web3ChainClient, which only returns a Transfer for the given
+        # token contract; filter by token so the fake honors the same contract.
+        transfer = self._transfers.get(tx_hash)
+        if transfer is None or transfer.token.lower() != token.lower():
+            return None
+        return transfer
