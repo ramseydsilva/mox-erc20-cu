@@ -12,6 +12,7 @@ adds the registration/mandate layer and the HTTP surface.
 
 from __future__ import annotations
 
+import math
 import socket
 import subprocess
 import sys
@@ -210,6 +211,8 @@ def fund_agent(agent_id: str, body: Fund):
     agent = s.registry.get(agent_id)
     if agent is None:
         raise HTTPException(404, "no such agent")
+    if not math.isfinite(body.amount) or body.amount < 0:
+        raise HTTPException(422, "fund amount must be a finite, non-negative number")
     wei = _to_wei(body.amount)
     s.chain.transfer(s.token, s.deployer, agent.address, wei)
     agent.log("system", f"funded with {body.amount:g} SNEK (still 0 ETH — gasless)")
@@ -262,15 +265,19 @@ def pay(agent_id: str, body: Pay):
         validity_seconds=agent.policy.validity_seconds,
         payment_guard=guard,
     )
-    try:
-        outcome = buyer.fetch(s.seller_server.base_url, body.path)
-    except PaymentDeclined as exc:
-        msg = str(exc)
-        status = "denied" if msg.startswith("policy:") else "failed"
-        return {"status": status, "reason": msg, "events": events,
-                "agent": _agent_view(agent)}
+    # Serialize this agent's payments: the mandate check (which reads `spent`)
+    # and `record_spend` happen under one lock, so two concurrent buys can't
+    # both pass evaluation and overshoot the daily cap.
+    with agent.payment_lock:
+        try:
+            outcome = buyer.fetch(s.seller_server.base_url, body.path)
+        except PaymentDeclined as exc:
+            msg = str(exc)
+            status = "denied" if msg.startswith("policy:") else "failed"
+            return {"status": status, "reason": msg, "events": events,
+                    "agent": _agent_view(agent)}
 
-    s.registry.record_spend(agent, outcome.paid_amount)
+        s.registry.record_spend(agent, outcome.paid_amount)
     agent.last_payment_header = buyer.last_payment_header
     cap("seller", f"submitted authorization on-chain, paid gas "
         f"(tx {outcome.tx_hash[:12]}…)")
@@ -298,7 +305,12 @@ def replay(agent_id: str, body: Pay):
         headers={"X-PAYMENT": agent.last_payment_header},
         timeout=10,
     )
-    reason = resp.json().get("error", "")
+    # The seller normally returns JSON, but on an unexpected failure (HTML error
+    # page, empty body) fall back to the raw text instead of 500-ing the demo.
+    try:
+        reason = resp.json().get("error", "")
+    except ValueError:
+        reason = (resp.text or "").strip()[:200]
     events = [agent.log(
         "seller",
         f"replay attempt → HTTP {resp.status_code}: {reason}"

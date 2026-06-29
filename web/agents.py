@@ -64,6 +64,10 @@ class Agent:
     spent: int = 0  # cumulative settled spend, in wei
     activity: list[ActivityEvent] = field(default_factory=list)
     last_payment_header: str | None = None  # for the replay demo
+    # Serializes a single agent's payments so the mandate check (which reads
+    # `spent`) and the subsequent `record_spend` can't interleave across
+    # threads and overshoot the daily cap. Held by the /pay handler.
+    payment_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _seq: itertools.count = field(default_factory=lambda: itertools.count(1))
 
     @property
@@ -118,10 +122,15 @@ class AgentRegistry:
             return agent
 
     def get(self, agent_id: str) -> Agent | None:
-        return self._agents.get(agent_id)
+        # Hold the lock for reads too: create() mutates _agents from another
+        # thread, and iterating/reading concurrently could raise or observe a
+        # partially-updated dict.
+        with self._lock:
+            return self._agents.get(agent_id)
 
     def list(self) -> list[Agent]:
-        return list(self._agents.values())
+        with self._lock:
+            return list(self._agents.values())
 
     def evaluate(self, agent: Agent, requirements: PaymentRequirements) -> PolicyDecision:
         """Check a quoted payment against the agent's mandate."""
