@@ -20,6 +20,7 @@ chain (local [anvil](https://book.getfoundry.sh/anvil/) instead of Base/Solana).
 
 - [What it does](#what-it-does)
 - [The flow](#the-flow)
+- [Web console](#web-console)
 - [Prerequisites](#prerequisites)
 - [Quickstart](#quickstart)
 - [Tests](#tests)
@@ -64,6 +65,22 @@ buyer ──GET /insight + X-PAYMENT────▶ seller     (header: the sign
    nonces, and enforces the time window, then the resource is returned.
 
 Full write-up and code walkthrough: [`docs/x402-demo.md`](docs/x402-demo.md).
+
+## Web console
+
+There's also a browser UI built from the perspective of an operator who wants to
+**register an AI agent and authorize it to pay** — create the agent's wallet,
+fund it with SNEK (0 ETH — gasless), grant it a **spending mandate** (per-payment
+max, daily cap, seller allowlist), then watch it transact with the mandate
+enforced *before every signature*.
+
+```bash
+uv run mox compile           # build the token artifact if needed
+uv run python -m web.app     # starts anvil + deploys SNEK + serves the console
+# open http://127.0.0.1:8000
+```
+
+Details and API reference: [`docs/web-console.md`](docs/web-console.md).
 
 ## Prerequisites
 
@@ -121,6 +138,10 @@ x402/
   facilitator.py       submits the authorization; surfaces on-chain rejections
   seller_agent.py      http.server service exposing the 402-gated /insight
   buyer_agent.py       the autonomous 402 → sign → retry client loop (no chain)
+web/
+  app.py               FastAPI backend + one-command bring-up; serves the console
+  agents.py            agent registry + spending mandate (the registration layer)
+  static/              the single-page console (index.html, app.js, styles.css)
 script/
   deploy.py            Moccasin deploy script for the token
   run_x402_demo.py     orchestrates deploy + fund + serve + buy; prints transcript
@@ -128,8 +149,10 @@ tests/
   test_token.py        SNEK token behaviour
   test_eip3009.py      contract-level EIP-3009: sig, replay, expiry, payee (boa)
   test_x402.py         agent layer: header codec + facilitator (no chain needed)
+  test_web.py          console backend: registration, mandate, settle, replay
 docs/
   x402-demo.md         detailed walkthrough + mapping to production x402
+  web-console.md       the web interface: features, architecture, API
 ```
 
 ## How this maps to real x402

@@ -1,0 +1,344 @@
+"""FastAPI backend for the Agent Payments Console.
+
+One-command bring-up: starting this app launches anvil (if not already up),
+deploys the SNEK token, and runs the x402 seller service in-process. The
+operator just opens the browser.
+
+    uv run python -m web.app          # then open http://127.0.0.1:8000
+
+Everything chain-related reuses the existing ``x402`` package; this module only
+adds the registration/mandate layer and the HTTP surface.
+"""
+
+from __future__ import annotations
+
+import math
+import socket
+import subprocess
+import sys
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import requests
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from web.agents import ONE, AgentRegistry, SpendingPolicy
+from x402.buyer_agent import BuyerAgent, PaymentDeclined
+from x402.chain import Web3ChainClient
+from x402.seller_agent import PRICE_WEI, RESOURCE_PATH, SellerConfig, SellerServer
+
+RPC_URL = "http://127.0.0.1:8545"
+INITIAL_SUPPLY = 1_000_000 * ONE  # generous faucet supply for the demo
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+# anvil's deterministic dev keys (accounts 0 and 1).
+DEPLOYER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+SELLER_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
+
+
+@dataclass
+class AppState:
+    chain: Web3ChainClient
+    token: str
+    deployer: str
+    seller_wallet: str
+    seller_config: SellerConfig
+    seller_server: SellerServer
+    registry: AgentRegistry
+    anvil: subprocess.Popen | None  # set only if we started it
+
+
+state: AppState | None = None
+
+
+# ---------------------------------------------------------------------------
+# Bring-up / teardown
+# ---------------------------------------------------------------------------
+def _port_open(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex((host, port)) == 0
+
+
+def _ensure_anvil() -> subprocess.Popen | None:
+    if _port_open("127.0.0.1", 8545):
+        return None  # already running; don't manage it
+    proc = subprocess.Popen(
+        ["anvil", "--silent"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    for _ in range(50):
+        if _port_open("127.0.0.1", 8545):
+            return proc
+        time.sleep(0.1)
+    proc.terminate()
+    raise RuntimeError("anvil did not start; is it installed and on PATH?")
+
+
+def _bring_up() -> AppState:
+    anvil = _ensure_anvil()
+    chain = Web3ChainClient(RPC_URL)
+    deployer = chain.add_account(DEPLOYER_KEY)
+    seller_wallet = chain.add_account(SELLER_KEY)
+    token = chain.deploy_token(deployer, INITIAL_SUPPLY)
+    eip712_name = chain.eip712_domain_name(token)
+    config = SellerConfig(
+        chain, token, seller_wallet, asset_symbol="SNEK", eip712_name=eip712_name
+    )
+    server = SellerServer(config, log=lambda *a: None).start()
+    return AppState(
+        chain=chain,
+        token=token,
+        deployer=deployer,
+        seller_wallet=seller_wallet,
+        seller_config=config,
+        seller_server=server,
+        registry=AgentRegistry(),
+        anvil=anvil,
+    )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global state
+    state = _bring_up()
+    print(f"\n  Agent Payments Console ready — open http://127.0.0.1:8000\n"
+          f"  SNEK token: {state.token}\n"
+          f"  seller:     {state.seller_server.base_url}{RESOURCE_PATH}\n")
+    try:
+        yield
+    finally:
+        state.seller_server.stop()
+        if state.anvil is not None:
+            state.anvil.terminate()
+
+
+app = FastAPI(title="Agent Payments Console", lifespan=lifespan)
+
+
+def _state() -> AppState:
+    if state is None:  # pragma: no cover - lifespan guarantees it
+        raise HTTPException(503, "service still starting")
+    return state
+
+
+# ---------------------------------------------------------------------------
+# Request models
+# ---------------------------------------------------------------------------
+class CreateAgent(BaseModel):
+    name: str = ""
+
+
+class Fund(BaseModel):
+    amount: float  # in SNEK
+
+
+class PolicyUpdate(BaseModel):
+    max_per_payment: float  # SNEK
+    daily_cap: float  # SNEK
+    allowed_sellers: list[str] = []
+    validity_seconds: int = 600
+
+
+class Pay(BaseModel):
+    path: str = RESOURCE_PATH
+
+
+# ---------------------------------------------------------------------------
+# Views / helpers
+# ---------------------------------------------------------------------------
+def _to_wei(snek: float) -> int:
+    return int(round(snek * ONE))
+
+
+def _agent_view(agent) -> dict:
+    s = _state()
+    data = agent.to_json()
+    data["balances"] = {
+        "snek": s.chain.balance_of(s.token, agent.address),
+        "eth": s.chain.native_balance(agent.address),
+    }
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+@app.get("/api/state")
+def get_state():
+    s = _state()
+    return {
+        "network": "anvil-local",
+        "chain_id": s.chain.chain_id,
+        "token": s.token,
+        "asset_symbol": "SNEK",
+        "faucet_balance": s.chain.balance_of(s.token, s.deployer),
+        "seller": {
+            "address": s.seller_wallet,
+            "resource": RESOURCE_PATH,
+            "price": PRICE_WEI,
+            "description": s.seller_config.requirements().description,
+        },
+    }
+
+
+@app.get("/api/agents")
+def list_agents():
+    return [_agent_view(a) for a in _state().registry.list()]
+
+
+@app.post("/api/agents")
+def create_agent(body: CreateAgent):
+    agent = _state().registry.create(body.name)
+    return _agent_view(agent)
+
+
+@app.get("/api/agents/{agent_id}")
+def get_agent(agent_id: str):
+    agent = _state().registry.get(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+    return _agent_view(agent)
+
+
+@app.post("/api/agents/{agent_id}/fund")
+def fund_agent(agent_id: str, body: Fund):
+    s = _state()
+    agent = s.registry.get(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+    if not math.isfinite(body.amount) or body.amount < 0:
+        raise HTTPException(422, "fund amount must be a finite, non-negative number")
+    wei = _to_wei(body.amount)
+    s.chain.transfer(s.token, s.deployer, agent.address, wei)
+    agent.log("system", f"funded with {body.amount:g} SNEK (still 0 ETH — gasless)")
+    return _agent_view(agent)
+
+
+@app.put("/api/agents/{agent_id}/policy")
+def update_policy(agent_id: str, body: PolicyUpdate):
+    agent = _state().registry.get(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+    agent.policy = SpendingPolicy(
+        max_per_payment=_to_wei(body.max_per_payment),
+        daily_cap=_to_wei(body.daily_cap),
+        allowed_sellers=[a.lower() for a in body.allowed_sellers if a],
+        validity_seconds=body.validity_seconds,
+    )
+    agent.log(
+        "system",
+        f"mandate updated — max/payment {body.max_per_payment:g}, "
+        f"daily cap {body.daily_cap:g} SNEK, "
+        f"allowlist {len(agent.policy.allowed_sellers) or 'any'}",
+    )
+    return _agent_view(agent)
+
+
+@app.post("/api/agents/{agent_id}/pay")
+def pay(agent_id: str, body: Pay):
+    s = _state()
+    agent = s.registry.get(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+
+    events: list[dict] = []
+
+    def cap(actor: str, text: str) -> None:
+        events.append(agent.log(actor, text).to_json())
+
+    def guard(requirements):
+        decision = s.registry.evaluate(agent, requirements)
+        if decision.allowed:
+            cap("policy", "approved by mandate")
+            return None
+        cap("policy", f"DENIED by mandate: {decision.reason}")
+        return decision.reason
+
+    buyer = BuyerAgent(
+        agent.account,
+        log=cap,
+        validity_seconds=agent.policy.validity_seconds,
+        payment_guard=guard,
+    )
+    # Serialize this agent's payments: the mandate check (which reads `spent`)
+    # and `record_spend` happen under one lock, so two concurrent buys can't
+    # both pass evaluation and overshoot the daily cap.
+    with agent.payment_lock:
+        try:
+            outcome = buyer.fetch(s.seller_server.base_url, body.path)
+        except PaymentDeclined as exc:
+            msg = str(exc)
+            status = "denied" if msg.startswith("policy:") else "failed"
+            return {"status": status, "reason": msg, "events": events,
+                    "agent": _agent_view(agent)}
+
+        s.registry.record_spend(agent, outcome.paid_amount)
+    agent.last_payment_header = buyer.last_payment_header
+    cap("seller", f"submitted authorization on-chain, paid gas "
+        f"(tx {outcome.tx_hash[:12]}…)")
+    return {
+        "status": "settled",
+        "tx_hash": outcome.tx_hash,
+        "paid_amount": outcome.paid_amount,
+        "resource": outcome.resource,
+        "events": events,
+        "agent": _agent_view(agent),
+    }
+
+
+@app.post("/api/agents/{agent_id}/replay")
+def replay(agent_id: str, body: Pay):
+    s = _state()
+    agent = s.registry.get(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+    if not agent.last_payment_header:
+        raise HTTPException(400, "agent has no prior payment to replay")
+
+    resp = requests.get(
+        s.seller_server.base_url + body.path,
+        headers={"X-PAYMENT": agent.last_payment_header},
+        timeout=10,
+    )
+    # The seller normally returns JSON, but on an unexpected failure (HTML error
+    # page, empty body) fall back to the raw text instead of 500-ing the demo.
+    try:
+        reason = resp.json().get("error", "")
+    except ValueError:
+        reason = (resp.text or "").strip()[:200]
+    events = [agent.log(
+        "seller",
+        f"replay attempt → HTTP {resp.status_code}: {reason}"
+        if resp.status_code != 200 else "replay unexpectedly accepted",
+    ).to_json()]
+    return {
+        "status": "rejected" if resp.status_code != 200 else "accepted",
+        "http_status": resp.status_code,
+        "reason": reason,
+        "events": events,
+        "agent": _agent_view(agent),
+    }
+
+
+# Static frontend (mounted last so /api/* wins).
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+def main():
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

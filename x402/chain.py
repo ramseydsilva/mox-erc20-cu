@@ -248,6 +248,10 @@ class FakeChainClient:
     def balance_of(self, token: str, who: str) -> int:
         return self._balances.get(who, 0)
 
+    def native_balance(self, who: str) -> int:
+        # Fake agents are gasless; they never hold the native token.
+        return 0
+
     def transfer(self, token: str, sender: str, to: str, amount: int) -> str:
         return self._move(token, sender, to, amount)
 

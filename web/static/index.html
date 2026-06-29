@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Payments Console</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">⚡</span>
+        <div>
+          <h1>Agent Payments Console</h1>
+          <p class="subtitle">Register an AI agent and let it pay over x402 · gasless EIP-3009 settlement</p>
+        </div>
+      </div>
+      <div class="badges" id="net-badges"></div>
+    </header>
+
+    <main class="layout">
+      <!-- Sidebar: agents -->
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <h2>Your agents</h2>
+        </div>
+        <ul id="agent-list" class="agent-list"></ul>
+        <form id="create-form" class="create-form">
+          <input id="agent-name" type="text" placeholder="New agent name…" />
+          <button type="submit" class="btn btn-primary">Register agent</button>
+        </form>
+      </aside>
+
+      <!-- Main: selected agent -->
+      <section class="panel" id="panel">
+        <div class="empty" id="empty-state">
+          <p>Register an agent to begin.</p>
+          <p class="muted">You'll create its wallet, fund it with SNEK, grant a spending mandate, and watch it transact.</p>
+        </div>
+
+        <div id="agent-detail" class="agent-detail hidden">
+          <!-- header -->
+          <div class="agent-header">
+            <div>
+              <h2 id="d-name"></h2>
+              <code id="d-address" class="addr" title="Copy" ></code>
+            </div>
+            <div class="balances">
+              <div class="bal">
+                <span class="bal-num" id="d-snek">0</span>
+                <span class="bal-unit">SNEK</span>
+              </div>
+              <div class="bal">
+                <span class="bal-num" id="d-eth">0</span>
+                <span class="bal-unit">ETH <span class="pill pill-ok" id="gasless-pill">gasless</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="cards">
+            <!-- Fund -->
+            <div class="card">
+              <h3>1 · Fund</h3>
+              <p class="muted">Top the agent up with SNEK from the faucet. It never needs ETH.</p>
+              <div class="row">
+                <input id="fund-amount" type="number" value="100" min="0" step="1" />
+                <button class="btn" id="fund-btn">Fund SNEK</button>
+              </div>
+            </div>
+
+            <!-- Mandate -->
+            <div class="card">
+              <h3>2 · Spending mandate</h3>
+              <p class="muted">The limits you authorize. Checked <em>before</em> every signature.</p>
+              <label>Max per payment (SNEK)
+                <input id="p-max" type="number" min="0" step="1" />
+              </label>
+              <label>Daily cap (SNEK)
+                <input id="p-cap" type="number" min="0" step="1" />
+              </label>
+              <label>Authorization validity (seconds)
+                <input id="p-validity" type="number" min="1" step="1" />
+              </label>
+              <label class="check">
+                <input id="p-allowlist" type="checkbox" />
+                Only allow the listed seller
+              </label>
+              <button class="btn" id="policy-btn">Save mandate</button>
+              <div class="spent-bar" title="spent vs daily cap">
+                <div class="spent-fill" id="spent-fill"></div>
+              </div>
+              <p class="muted" id="spent-label"></p>
+            </div>
+
+            <!-- Marketplace -->
+            <div class="card">
+              <h3>3 · Marketplace</h3>
+              <div class="service">
+                <div>
+                  <strong id="svc-resource">/insight</strong>
+                  <p class="muted" id="svc-desc"></p>
+                </div>
+                <span class="price" id="svc-price"></span>
+              </div>
+              <div class="row">
+                <button class="btn btn-primary" id="buy-btn">Have agent buy</button>
+                <button class="btn btn-ghost" id="replay-btn" title="Re-send the last signed authorization">Attempt replay</button>
+              </div>
+              <p class="hint">Tip: set <em>max per payment</em> below the price to watch the mandate refuse to sign.</p>
+            </div>
+          </div>
+
+          <!-- Activity -->
+          <div class="card activity-card">
+            <h3>Activity</h3>
+            <ol id="activity" class="activity"></ol>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
