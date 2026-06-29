@@ -95,18 +95,12 @@
             <!-- Marketplace -->
             <div class="card">
               <h3>3 · Marketplace</h3>
-              <div class="service">
-                <div>
-                  <strong id="svc-resource">/insight</strong>
-                  <p class="muted" id="svc-desc"></p>
-                </div>
-                <span class="price" id="svc-price"></span>
-              </div>
+              <p class="muted">Services the agent can buy. Each settles in SNEK over x402.</p>
+              <div id="services"></div>
               <div class="row">
-                <button class="btn btn-primary" id="buy-btn">Have agent buy</button>
                 <button class="btn btn-ghost" id="replay-btn" title="Re-send the last signed authorization">Attempt replay</button>
               </div>
-              <p class="hint">Tip: set <em>max per payment</em> below the price to watch the mandate refuse to sign.</p>
+              <p class="hint">Tip: set <em>max per payment</em> below a price to watch the mandate refuse to sign.</p>
             </div>
 
             <!-- Autonomous -->
@@ -116,7 +110,7 @@
               decides what to buy and pays — within the mandate.</p>
               <label>Goal
                 <input id="goal-input" type="text"
-                  value="Buy a market insight if it costs 15 SNEK or less." />
+                  value="Book a table for 2 this Friday around 7pm if it's 35 SNEK or less." />
               </label>
               <button class="btn btn-primary" id="goal-btn">Run agent autonomously</button>
               <p class="hint">Needs <code>ANTHROPIC_API_KEY</code> on the server.</p>

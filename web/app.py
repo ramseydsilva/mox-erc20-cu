@@ -28,10 +28,18 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from urllib.parse import urlencode
+
 from web.agents import ONE, AgentRegistry, SpendingPolicy
+from x402 import restaurant
 from x402.buyer_agent import BuyerAgent, PaymentDeclined
 from x402.chain import Web3ChainClient
-from x402.seller_agent import PRICE_WEI, RESOURCE_PATH, SellerConfig, SellerServer
+from x402.seller_agent import (
+    RESOURCE_PATH,
+    SellerConfig,
+    SellerServer,
+    insight_service,
+)
 
 RPC_URL = "http://127.0.0.1:8545"
 INITIAL_SUPPLY = 1_000_000 * ONE  # generous faucet supply for the demo
@@ -88,7 +96,9 @@ def _bring_up() -> AppState:
     token = chain.deploy_token(deployer, INITIAL_SUPPLY)
     eip712_name = chain.eip712_domain_name(token)
     config = SellerConfig(
-        chain, token, seller_wallet, asset_symbol="SNEK", eip712_name=eip712_name
+        chain, token, seller_wallet, asset_symbol="SNEK", eip712_name=eip712_name,
+        services=[insight_service(), restaurant.restaurant_service()],
+        landing_html=restaurant.LANDING_HTML,
     )
     server = SellerServer(config, log=lambda *a: None).start()
     return AppState(
@@ -146,7 +156,8 @@ class PolicyUpdate(BaseModel):
 
 
 class Pay(BaseModel):
-    path: str = RESOURCE_PATH
+    resource: str = RESOURCE_PATH
+    params: dict = {}
 
 
 class Goal(BaseModel):
@@ -158,6 +169,30 @@ class Goal(BaseModel):
 # ---------------------------------------------------------------------------
 def _to_wei(snek: float) -> int:
     return int(round(snek * ONE))
+
+
+def _service_path(resource: str, params: dict | None) -> str:
+    """Build the resource path with a query string from params (drops blanks)."""
+    clean = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+    return f"{resource}?{urlencode(clean)}" if clean else resource
+
+
+def _services_payload(s: AppState) -> list[dict]:
+    """The marketplace: one entry per service the seller hosts."""
+    services = []
+    for resource, svc in s.seller_config.services.items():
+        entry = {"id": resource.strip("/"), "resource": resource,
+                 "name": svc.name, "seller": s.seller_wallet}
+        if resource == restaurant.RESERVE_PATH:
+            entry["kind"] = "restaurant"
+            entry["pricing"] = restaurant.pricing_rules()
+        else:
+            amount, desc = svc.quote({})  # flat-priced service
+            entry["kind"] = "insight"
+            entry["price_snek"] = amount / ONE
+            entry["description"] = desc
+        services.append(entry)
+    return services
 
 
 def _agent_view(agent) -> dict:
@@ -182,13 +217,23 @@ def get_state():
         "token": s.token,
         "asset_symbol": "SNEK",
         "faucet_balance": s.chain.balance_of(s.token, s.deployer),
-        "seller": {
-            "address": s.seller_wallet,
-            "resource": RESOURCE_PATH,
-            "price": PRICE_WEI,
-            "description": s.seller_config.requirements().description,
-        },
+        "seller": s.seller_wallet,
+        "services": _services_payload(s),
     }
+
+
+@app.post("/api/quote")
+def quote(body: Pay):
+    """Price a service for the given params without paying (for UI previews)."""
+    s = _state()
+    svc = s.seller_config.services.get(body.resource)
+    if svc is None:
+        raise HTTPException(404, "no such service")
+    try:
+        amount, desc = svc.quote(body.params or {})
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(422, f"invalid parameters: {exc}")
+    return {"price_snek": amount / ONE, "price_wei": amount, "description": desc}
 
 
 @app.get("/api/agents")
@@ -276,6 +321,7 @@ def _run_purchase(s: AppState, agent, path: str, emit) -> dict:
 
         s.registry.record_spend(agent, outcome.paid_amount)
     agent.last_payment_header = buyer.last_payment_header
+    agent.last_payment_path = path  # for the replay demo (same resource+query)
     emit("seller", f"submitted authorization on-chain, paid gas "
          f"(tx {outcome.tx_hash[:12]}…)")
     return {
@@ -298,7 +344,8 @@ def pay(agent_id: str, body: Pay):
     def emit(actor: str, text: str) -> None:
         events.append(agent.log(actor, text).to_json())
 
-    result = _run_purchase(s, agent, body.path, emit)
+    path = _service_path(body.resource, body.params)
+    result = _run_purchase(s, agent, path, emit)
     return {**result, "events": events, "agent": _agent_view(agent)}
 
 
@@ -319,17 +366,7 @@ def run_goal_endpoint(agent_id: str, body: Goal):
         )
 
     def services_fn() -> dict:
-        req = s.seller_config.requirements()
-        return {
-            "services": [
-                {
-                    "resource": RESOURCE_PATH,
-                    "price_snek": req.max_amount_required / ONE,
-                    "description": req.description,
-                    "seller": s.seller_wallet,
-                }
-            ]
-        }
+        return {"services": _services_payload(s)}
 
     def status_fn() -> dict:
         balance = s.chain.balance_of(s.token, agent.address)
@@ -346,8 +383,8 @@ def run_goal_endpoint(agent_id: str, body: Goal):
             },
         }
 
-    def buy_fn(resource: str) -> dict:
-        result = _run_purchase(s, agent, resource, agent.log)
+    def buy_fn(resource: str, params: dict | None = None) -> dict:
+        result = _run_purchase(s, agent, _service_path(resource, params), agent.log)
         out = {"status": result["status"]}
         if "reason" in result:
             out["reason"] = result["reason"]
@@ -374,11 +411,14 @@ def replay(agent_id: str, body: Pay):
     agent = s.registry.get(agent_id)
     if agent is None:
         raise HTTPException(404, "no such agent")
-    if not agent.last_payment_header:
+    if not agent.last_payment_header or not agent.last_payment_path:
         raise HTTPException(400, "agent has no prior payment to replay")
 
+    # Replay to the SAME resource+query the payment was for, so the rejection is
+    # the on-chain "authorization already used" (replay) guard, not a price/amount
+    # mismatch from a different service.
     resp = requests.get(
-        s.seller_server.base_url + body.path,
+        s.seller_server.base_url + agent.last_payment_path,
         headers={"X-PAYMENT": agent.last_payment_header},
         timeout=10,
     )

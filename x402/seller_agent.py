@@ -1,9 +1,12 @@
-"""The seller agent: an HTTP service that sells a resource behind an x402 paywall.
+"""The seller agent: an HTTP service that sells resources behind an x402 paywall.
 
-It exposes one paid endpoint, ``GET /insight``. The first request (no payment)
-gets a real ``402 Payment Required`` with the x402 ``accepts`` requirements in
-the body. A repeat request carrying a valid ``X-PAYMENT`` header gets ``200`` and
-the goods, plus an ``X-PAYMENT-RESPONSE`` settlement receipt.
+A seller hosts one or more **services**, each at its own resource path. A first
+request (no payment) gets a real ``402 Payment Required`` with the x402
+``accepts`` requirements (the price may be computed dynamically from the request,
+e.g. a restaurant quote that varies by date/time). A repeat request carrying a
+valid ``X-PAYMENT`` header gets ``200`` and the goods, plus an
+``X-PAYMENT-RESPONSE`` settlement receipt. An optional landing page is served at
+``/`` so the seller reads like a real website.
 
 This is a plain ``http.server`` so the demo has no web-framework dependency and
 the bytes on the wire are exactly the bytes x402 describes.
@@ -13,7 +16,10 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable
+from urllib.parse import parse_qs, urlparse
 
 from x402.facilitator import Facilitator
 from x402.types import (
@@ -23,9 +29,41 @@ from x402.types import (
     encode_receipt_header,
 )
 
-# The resource this agent sells, and its price.
+# The original flat-price demo service.
 RESOURCE_PATH = "/insight"
 PRICE_WEI = 10 * 10**18  # 10 SNEK
+
+
+@dataclass
+class Service:
+    """One thing a seller sells at ``resource``.
+
+    ``quote(query) -> (amount_wei, description)`` prices the request (the query
+    is the parsed URL query string, so price can vary by date/time/etc.).
+    ``fulfill(query) -> dict`` produces the delivered payload after settlement.
+    """
+
+    resource: str
+    name: str
+    quote: Callable[[dict], tuple[int, str]]
+    fulfill: Callable[[dict], dict]
+
+
+def insight_service() -> Service:
+    """The original flat-price 'market insight' service."""
+
+    def quote(_query: dict) -> tuple[int, str]:
+        return PRICE_WEI, "One premium market-insight report, machine-readable."
+
+    def fulfill(_query: dict) -> dict:
+        return {
+            "report": "Agentic-commerce flows on SNEK rails are trending up.",
+            "confidence": 0.87,
+            "as_of": "2026-06-26",
+        }
+
+    return Service(resource=RESOURCE_PATH, name="Market insight",
+                   quote=quote, fulfill=fulfill)
 
 
 class SellerConfig:
@@ -36,7 +74,9 @@ class SellerConfig:
         wallet: str,
         asset_symbol: str,
         eip712_name: str,
+        services: list[Service] | None = None,
         eip712_version: str = "1",
+        landing_html: str | None = None,
     ):
         # The seller submits the buyer's signed authorization and pays the gas.
         self.facilitator = Facilitator(chain, submitter=wallet)
@@ -46,8 +86,13 @@ class SellerConfig:
         self.chain_id = chain.chain_id
         self.eip712_name = eip712_name
         self.eip712_version = eip712_version
+        self.services = {s.resource: s for s in (services or [insight_service()])}
+        self.landing_html = landing_html
 
-    def requirements(self) -> PaymentRequirements:
+    def requirements_for(self, resource: str, query: dict) -> PaymentRequirements:
+        """Price ``resource`` for this ``query`` (raises ValueError on bad input)."""
+        service = self.services[resource]
+        amount, description = service.quote(query)
         return PaymentRequirements(
             scheme=SCHEME,
             network="anvil-local",
@@ -55,20 +100,12 @@ class SellerConfig:
             asset=self.token_address,
             asset_symbol=self.asset_symbol,
             pay_to=self.wallet,
-            max_amount_required=PRICE_WEI,
-            resource=RESOURCE_PATH,
-            description="One premium market-insight report, machine-readable.",
+            max_amount_required=amount,
+            resource=resource,
+            description=description,
             eip712_name=self.eip712_name,
             eip712_version=self.eip712_version,
         )
-
-    def deliver(self) -> dict:
-        """The actual paid-for goods."""
-        return {
-            "report": "Agentic-commerce flows on SNEK rails are trending up.",
-            "confidence": 0.87,
-            "as_of": "2026-06-26",
-        }
 
 
 def _make_handler(config: SellerConfig, log):
@@ -86,17 +123,38 @@ def _make_handler(config: SellerConfig, log):
             self.end_headers()
             self.wfile.write(payload)
 
+        def _html(self, body: str):
+            payload = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
         def do_GET(self):
-            if self.path != RESOURCE_PATH:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+
+            if path == "/" and config.landing_html is not None:
+                self._html(config.landing_html)
+                return
+            if path not in config.services:
                 self._json(404, {"error": "not found"})
                 return
 
-            requirements = config.requirements()
+            # Price the request. Bad parameters (e.g. invalid date) -> 400.
+            try:
+                requirements = config.requirements_for(path, query)
+            except (ValueError, KeyError) as exc:
+                self._json(400, {"error": f"invalid request: {exc}"})
+                return
+
             payment_header = self.headers.get("X-PAYMENT")
 
             # No payment yet -> quote the price with a real 402.
             if not payment_header:
-                log("seller", f"402 Payment Required for {RESOURCE_PATH} "
+                log("seller", f"402 Payment Required for {path} "
                     f"({requirements.max_amount_required // 10**18} "
                     f"{requirements.asset_symbol})")
                 self._json(402, {"accepts": [requirements.to_json()]})
@@ -122,7 +180,7 @@ def _make_handler(config: SellerConfig, log):
                 "delivering resource")
             self._json(
                 200,
-                config.deliver(),
+                config.services[path].fulfill(query),
                 {"X-PAYMENT-RESPONSE": encode_receipt_header(result.receipt)},
             )
 

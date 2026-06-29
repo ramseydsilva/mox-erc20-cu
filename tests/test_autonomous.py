@@ -50,8 +50,8 @@ def _harness():
     def status_fn():
         return {"balance_snek": 100, "mandate": {"max_per_payment_snek": 25}}
 
-    def buy_fn(resource):
-        bought.append(resource)
+    def buy_fn(resource, params=None):
+        bought.append((resource, params or {}))
         return {"status": "settled", "paid_snek": 10, "resource": {"report": "ok"}}
 
     def log(actor, text):
@@ -88,7 +88,7 @@ def test_loop_lists_checks_buys_and_finishes():
 
     assert result["status"] == "completed"
     assert "insight" in result["summary"].lower()
-    assert bought == ["/insight"]
+    assert bought == [("/insight", {})]
     # Uses Opus 4.8 with adaptive thinking + the tool set.
     assert client.calls[0]["model"] == MODEL
     assert client.calls[0]["thinking"]["type"] == "adaptive"

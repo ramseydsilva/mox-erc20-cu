@@ -64,6 +64,7 @@ class Agent:
     spent: int = 0  # cumulative settled spend, in wei
     activity: list[ActivityEvent] = field(default_factory=list)
     last_payment_header: str | None = None  # for the replay demo
+    last_payment_path: str | None = None  # resource+query the last payment was for
     # Serializes a single agent's payments so the mandate check (which reads
     # `spent`) and the subsequent `record_spend` can't interleave across
     # threads and overshoot the daily cap. Held by the /pay handler.
