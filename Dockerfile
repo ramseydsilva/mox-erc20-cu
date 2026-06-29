@@ -11,7 +11,12 @@ FROM python:3.12-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
-RUN curl -L https://foundry.paradigm.xyz | bash
+# Download the installer to a file with -fsSL (so a failed/error download fails
+# the build instead of being silently masked by a pipe to bash), then run it
+# explicitly. foundryup installs the latest stable release by default.
+RUN curl -fsSL https://foundry.paradigm.xyz -o /tmp/foundryup-install.sh \
+    && bash /tmp/foundryup-install.sh \
+    && rm /tmp/foundryup-install.sh
 ENV PATH="/root/.foundry/bin:${PATH}"
 RUN foundryup
 

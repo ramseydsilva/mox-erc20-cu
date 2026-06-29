@@ -52,7 +52,7 @@ the last:
 | One-command bring-up (auto-starts anvil) | The whole stack runs from a single command / single pod — ideal for a live demo. |
 | Ephemeral, in-pod chain | Throwaway `anvil` + in-memory agents → every run is a clean slate; no persistence to manage. |
 | Two test layers (boa + fake chain) | Contract logic on boa's in-memory EVM; agent/console orchestration on a `FakeChainClient` — both fast and anvil-free. |
-| Deploy via ECR + shared ALB + ArgoCD | Fits the lab's GitOps conventions; near-zero incremental cost; merge-to-`master` is the deploy gate. |
+| Deploy via ECR + shared ALB + ArgoCD | Fits the lab's GitOps conventions; near-zero incremental cost; merging the manifests to the **GitOps cloud repo's default branch** is the deploy gate (this app repo uses `main`). |
 
 ## The codebase, briefly
 
