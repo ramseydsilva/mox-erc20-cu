@@ -5,12 +5,13 @@ A runnable demonstration of **two AI agents transacting over the
 protocol** — a buyer agent pays a seller agent for a resource, autonomously,
 settling in an ERC-20 token on-chain with no human in the loop.
 
-It's a faithful local stand-in for production x402: real HTTP `402 Payment
-Required` responses, real `X-PAYMENT` / `X-PAYMENT-RESPONSE` headers, and a real
-on-chain token transfer doing the settlement. The only differences from "real
-life" are the settlement asset (this repo's `SNEK` token instead of USDC) and
-the chain (local [anvil](https://book.getfoundry.sh/anvil/) instead of
-Base/Solana).
+Settlement uses **EIP-3009 signed authorizations**, the same mechanism real x402
+uses with USDC: the **buyer holds zero ETH and never sends a transaction** — it
+*signs* an authorization off-chain, and the **seller submits it and pays the
+gas**. Everything else is real too: real HTTP `402 Payment Required`, real
+`X-PAYMENT` / `X-PAYMENT-RESPONSE` headers. The only differences from "real life"
+are the settlement asset (this repo's `SNEK` token instead of USDC) and the
+chain (local [anvil](https://book.getfoundry.sh/anvil/) instead of Base/Solana).
 
 > **Origin.** This started life as the Cyfrin Updraft Vyper course's ERC-20
 > exercise (`snek_token.vy` + Moccasin tooling). It has been repurposed: the
@@ -28,34 +29,39 @@ Base/Solana).
 
 ## What it does
 
-| Agent | Role | Wallet (anvil dev account) |
+| Agent | Role | Wallet |
 |---|---|---|
-| **Buyer agent** | Wants a paid resource; pays autonomously | account[2] |
-| **Seller agent** | Sells `/insight` behind an x402 paywall | account[1] |
-| Deployer | Mints the `SNEK` supply, funds the buyer | account[0] |
+| **Buyer agent** | Wants the resource; **signs** to pay (0 ETH) | a fresh random key |
+| **Seller agent** | Sells `/insight`; **submits** the authorization, pays gas | anvil account[1] |
+| Deployer | Mints `SNEK`, funds the buyer with SNEK only | anvil account[0] |
 
 Running the demo prints a colour-coded transcript of the two agents
 negotiating, the settlement transaction hash, and balances moving from
-`buyer 100 / seller 0` to `buyer 90 / seller 10` SNEK — followed by a rejected
-replay attempt proving the same payment can't be spent twice.
+`buyer 100 / seller 0` to `buyer 90 / seller 10` SNEK — with the **buyer's ETH
+untouched throughout** — followed by a re-sent authorization rejected on-chain
+as a replay.
 
 ## The flow
 
 ```
 buyer ──GET /insight───────────────▶ seller
-      ◀── 402 Payment Required ──────        (body: x402 "accepts" requirements)
-   [buyer pays: SNEK.transfer(seller, 10) on anvil]  →  tx 0x…
-buyer ──GET /insight + X-PAYMENT────▶ seller
-                                      [facilitator verifies the transfer on-chain]
+      ◀── 402 Payment Required ──────        (body: x402 "accepts" + EIP-712 domain)
+   [buyer SIGNS an EIP-3009 authorization off-chain — no tx, no gas]
+buyer ──GET /insight + X-PAYMENT────▶ seller     (header: the signed authorization)
+                          [seller submits transferWithAuthorization, pays gas;
+                           the token contract verifies sig + nonce + time window]
       ◀── 200 OK + X-PAYMENT-RESPONSE         (body: the resource + a receipt)
 ```
 
 1. **Quote** — Buyer requests the resource; seller replies `402` with the x402
-   `accepts` requirements (token, recipient, price).
-2. **Pay** — Buyer makes a real on-chain `SNEK.transfer` to the seller.
-3. **Prove** — Buyer retries with an `X-PAYMENT` header carrying the tx hash.
-4. **Verify & settle** — The seller's facilitator confirms the transfer on-chain
-   (right token, recipient, amount; not already spent) and returns the resource.
+   `accepts` requirements, including the EIP-712 domain to sign over.
+2. **Sign** — Buyer signs an EIP-3009 `TransferWithAuthorization` (amount, payee,
+   validity window, random nonce) with its key. No chain interaction, no gas.
+3. **Prove** — Buyer retries with the signed authorization in the `X-PAYMENT`
+   header.
+4. **Submit & settle** — The seller submits `transferWithAuthorization` on-chain
+   (paying gas); the **token contract** verifies the signature, rejects reused
+   nonces, and enforces the time window, then the resource is returned.
 
 Full write-up and code walkthrough: [`docs/x402-demo.md`](docs/x402-demo.md).
 
@@ -105,21 +111,23 @@ uv run pytest -q
 
 ```
 contracts/
-  snek_token.vy        the SNEK ERC-20 — settlement asset for the demo
+  snek_token.vy        SNEK ERC-20 + EIP-3009 (transferWithAuthorization, …)
 x402/
   types.py             PaymentRequirements / PaymentPayload / SettlementReceipt
                        + the base64-JSON X-PAYMENT header codec
+  eip3009.py           EIP-712 signing of the authorization (buyer side)
   chain.py             ChainClient protocol; Web3ChainClient (anvil) +
                        FakeChainClient (tests)
-  facilitator.py       verify-and-settle logic + replay guard
+  facilitator.py       submits the authorization; surfaces on-chain rejections
   seller_agent.py      http.server service exposing the 402-gated /insight
-  buyer_agent.py       the autonomous 402 → pay → retry client loop
+  buyer_agent.py       the autonomous 402 → sign → retry client loop (no chain)
 script/
   deploy.py            Moccasin deploy script for the token
   run_x402_demo.py     orchestrates deploy + fund + serve + buy; prints transcript
 tests/
   test_token.py        SNEK token behaviour
-  test_x402.py         header codec + facilitator rules (no chain needed)
+  test_eip3009.py      contract-level EIP-3009: sig, replay, expiry, payee (boa)
+  test_x402.py         agent layer: header codec + facilitator (no chain needed)
 docs/
   x402-demo.md         detailed walkthrough + mapping to production x402
 ```
@@ -131,14 +139,17 @@ docs/
 | Settlement asset | `SNEK` (this repo's token) | USDC (typically) |
 | Chain | local anvil (chain id 31337) | Base, Solana, etc. |
 | Transport | real HTTP `402` + `X-PAYMENT` headers | same |
-| Payment proof | hash of a plain ERC-20 `transfer` | a **signed EIP-3009 authorization** the server submits — buyer needs no gas |
-| Facilitator | in-process; reads chain to verify | often a separate hosted verify/broadcast service |
+| Payment proof | **signed EIP-3009 authorization** | same (`exact` scheme) |
+| Buyer needs gas | **no** | no |
+| Round-trips | **one** | one |
+| Replay protection | **on-chain nonce** in the token | same |
+| Facilitator | in-process; submits + pays gas | often a separate hosted service |
 
-The chief simplification is the payment proof: production x402 has the buyer
-*sign* an authorization the server pulls, removing a round-trip and the need for
-the buyer to hold gas. The `402` handshake, header format, and verification here
-are otherwise true to the protocol. See [`docs/x402-demo.md`](docs/x402-demo.md)
-for the details.
+The remaining differences are environmental (token + chain) and architectural
+(production usually runs the facilitator as a separate service the resource
+server calls). The payment mechanism itself — a signed EIP-3009 authorization a
+third party submits — matches production x402. See
+[`docs/x402-demo.md`](docs/x402-demo.md) for details.
 
 ## Formatting
 

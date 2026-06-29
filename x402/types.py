@@ -1,17 +1,15 @@
-"""On-the-wire data shapes for the x402 demo.
+"""On-the-wire data shapes for the x402 demo (EIP-3009 settlement).
 
 These mirror the real x402 protocol objects:
 
-* ``PaymentRequirements`` is what a server returns in the body of a ``402``
-  response (the ``accepts`` array). It tells the client *how* to pay.
-* ``PaymentPayload`` is what the client sends back in the ``X-PAYMENT`` header
-  to prove it paid. In real x402 this carries a signed EIP-3009 authorization;
-  for this local demo it carries the hash of an on-chain SNEK transfer.
-* ``SettlementReceipt`` is what the server returns in ``X-PAYMENT-RESPONSE``
-  once it has verified and "settled" the payment.
+* ``PaymentRequirements`` is the ``402`` response body (the ``accepts`` array):
+  how to pay, including the EIP-712 domain the buyer must sign over.
+* ``PaymentPayload`` is the ``X-PAYMENT`` request header: a **signed EIP-3009
+  authorization** the seller can submit on the buyer's behalf — no buyer tx,
+  no buyer gas.
+* ``SettlementReceipt`` is the ``X-PAYMENT-RESPONSE`` header once settled.
 
-Header values are base64-encoded JSON, exactly as x402 specifies, so the demo
-moves real bytes over real HTTP headers.
+Header values are base64-encoded JSON, as x402 specifies.
 """
 
 from __future__ import annotations
@@ -20,10 +18,8 @@ import base64
 import json
 from dataclasses import asdict, dataclass
 
-# Identifies this demo's payment scheme. Real x402 uses "exact" for
-# fixed-amount EIP-3009 transfers; we use a custom scheme name to be honest
-# about the fact that we settle with a plain on-chain ERC-20 transfer.
-SCHEME = "exact-erc20-transfer"
+# x402's name for the fixed-amount EIP-3009 scheme on EVM chains.
+SCHEME = "exact"
 
 
 @dataclass(frozen=True)
@@ -39,6 +35,9 @@ class PaymentRequirements:
     max_amount_required: int  # price, in the token's smallest unit (wei)
     resource: str  # the thing being sold, e.g. "/insight"
     description: str  # human-readable description of the resource
+    # EIP-712 domain the buyer signs over (x402 carries these in `extra`).
+    eip712_name: str
+    eip712_version: str
     mime_type: str = "application/json"
 
     def to_json(self) -> dict:
@@ -51,15 +50,18 @@ class PaymentRequirements:
 
 @dataclass(frozen=True)
 class PaymentPayload:
-    """The client's proof of payment, carried in the ``X-PAYMENT`` header."""
+    """A signed EIP-3009 authorization, carried in the ``X-PAYMENT`` header."""
 
     scheme: str
     chain_id: int
     asset: str
-    payer: str  # the buyer agent's wallet address
-    pay_to: str  # must match the requirements
-    amount: int  # amount actually paid, in wei
-    tx_hash: str  # the on-chain SNEK transfer that settles this payment
+    payer: str  # the buyer's address (the EIP-3009 "from")
+    pay_to: str  # the seller's address (the EIP-3009 "to")
+    amount: int  # value, in wei
+    valid_after: int  # unix seconds; authorization invalid at/below this
+    valid_before: int  # unix seconds; authorization invalid at/above this
+    nonce: str  # 0x-prefixed 32-byte random nonce
+    signature: str  # 0x-prefixed 65-byte EIP-712 signature
 
     def to_json(self) -> dict:
         return asdict(self)

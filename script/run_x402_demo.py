@@ -1,20 +1,23 @@
-"""End-to-end x402 demo: two agents transact, settling in SNEK on anvil.
+"""End-to-end x402 demo: two agents transact via a signed EIP-3009 authorization.
 
 Run it:
 
     anvil &                       # start a local chain (separate terminal is fine)
     uv run python script/run_x402_demo.py
 
-What you'll see is the full x402 handshake between a buyer agent and a seller
-agent over real HTTP, with a real on-chain SNEK transfer doing the settlement.
+The buyer agent is a **freshly generated wallet with zero ETH**. It pays for the
+resource purely by *signing* an EIP-3009 authorization — the seller agent
+submits it on-chain and pays the gas. This is the property that makes x402
+practical for autonomous agents: the buyer needs no native gas token and the
+whole exchange is a single request/response round-trip.
 
-The three default anvil dev accounts are used as wallets:
-    account[0] -> deployer (mints the SNEK supply)
-    account[1] -> seller agent's wallet (receives payment)
-    account[2] -> buyer agent's wallet (spends SNEK)
+The two funded anvil dev accounts are used for the deployer and seller:
+    account[0] -> deployer (mints SNEK, funds the buyer with SNEK)
+    account[1] -> seller agent's wallet (receives payment, pays gas)
+    buyer      -> a random key with 0 ETH, holding only SNEK
 
-These private keys are anvil's well-known, deterministic test keys — safe to
-hard-code in a demo, never use them for anything real.
+These anvil dev keys are well-known, deterministic test keys — never use them
+for anything real.
 """
 
 from __future__ import annotations
@@ -25,6 +28,9 @@ from pathlib import Path
 # Allow `python script/run_x402_demo.py` (not just `mox run`) to find the package.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import requests
+from eth_account import Account
+
 from x402.buyer_agent import BuyerAgent, PaymentDeclined
 from x402.chain import Web3ChainClient
 from x402.seller_agent import RESOURCE_PATH, SellerConfig, SellerServer
@@ -33,14 +39,11 @@ RPC_URL = "http://127.0.0.1:8545"
 INITIAL_SUPPLY = 1000 * 10**18
 BUYER_FUNDING = 100 * 10**18
 
-# anvil's deterministic dev keys (accounts 0, 1, 2).
 DEPLOYER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 SELLER_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
-BUYER_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
 
 ONE = 10**18
 
-# ANSI colors keep the two agents' lines easy to tell apart.
 COLORS = {"buyer": "\033[36m", "seller": "\033[33m", "sys": "\033[90m"}
 RESET = "\033[0m"
 
@@ -59,8 +62,12 @@ def snek(amount: int) -> str:
     return f"{amount / ONE:g} SNEK"
 
 
+def eth(amount: int) -> str:
+    return f"{amount / ONE:g} ETH"
+
+
 def main() -> int:
-    banner("x402 agent-to-agent payment demo  (SNEK on local anvil)")
+    banner("x402 agent-to-agent payment demo  (EIP-3009 / SNEK on local anvil)")
 
     # --- connect & set up the chain --------------------------------------
     try:
@@ -71,25 +78,35 @@ def main() -> int:
 
     deployer = chain.add_account(DEPLOYER_KEY)
     seller_wallet = chain.add_account(SELLER_KEY)
-    buyer_wallet = chain.add_account(BUYER_KEY)
+
+    # The buyer is a brand-new key with no ETH — it can only sign, not transact.
+    buyer_account = Account.create()
+    chain.add_account(buyer_account.key.hex())
+    buyer_wallet = buyer_account.address
+
     log("sys", f"connected to chain id {chain.chain_id} at {RPC_URL}")
 
     token = chain.deploy_token(deployer, INITIAL_SUPPLY)
+    eip712_name = chain.eip712_domain_name(token)
     log("sys", f"deployed SNEK at {token} (supply {snek(INITIAL_SUPPLY)})")
 
     chain.transfer(token, deployer, buyer_wallet, BUYER_FUNDING)
-    log("sys", f"funded buyer agent with {snek(BUYER_FUNDING)}")
+    log("sys", f"funded buyer agent with {snek(BUYER_FUNDING)} (and no ETH)")
 
     # --- start the seller agent ------------------------------------------
-    config = SellerConfig(chain, token, seller_wallet, asset_symbol="SNEK")
+    config = SellerConfig(
+        chain, token, seller_wallet, asset_symbol="SNEK", eip712_name=eip712_name
+    )
     server = SellerServer(config, log=log).start()
     log("sys", f"seller agent listening at {server.base_url}{RESOURCE_PATH}")
 
-    buyer = BuyerAgent(chain, buyer_wallet, log=log)
+    buyer = BuyerAgent(buyer_account, log=log)
 
     banner("Balances before")
-    log("sys", f"buyer  {snek(chain.balance_of(token, buyer_wallet))}"
-        f"   seller {snek(chain.balance_of(token, seller_wallet))}")
+    log("sys", f"buyer   {snek(chain.balance_of(token, buyer_wallet))}, "
+        f"{eth(chain.native_balance(buyer_wallet))}  (zero gas!)")
+    log("sys", f"seller  {snek(chain.balance_of(token, seller_wallet))}, "
+        f"{eth(chain.native_balance(seller_wallet))}")
 
     # --- the transaction --------------------------------------------------
     banner("Agents transact")
@@ -104,36 +121,27 @@ def main() -> int:
     log("sys", str(outcome.resource))
 
     banner("Balances after")
-    log("sys", f"buyer  {snek(chain.balance_of(token, buyer_wallet))}"
-        f"   seller {snek(chain.balance_of(token, seller_wallet))}")
+    log("sys", f"buyer   {snek(chain.balance_of(token, buyer_wallet))}, "
+        f"{eth(chain.native_balance(buyer_wallet))}  (still zero — never paid gas)")
+    log("sys", f"seller  {snek(chain.balance_of(token, seller_wallet))}, "
+        f"{eth(chain.native_balance(seller_wallet))}  (paid the gas)")
     log("sys", f"settled {snek(outcome.paid_amount)} via tx {outcome.tx_hash}")
 
-    # --- bonus: prove the replay guard works -----------------------------
-    banner("Replay attempt (reusing the same paid tx)")
-    _demo_replay_guard(config, buyer_wallet, outcome.tx_hash, token)
+    # --- bonus: prove the on-chain replay guard --------------------------
+    banner("Replay attempt (re-sending the same signed authorization)")
+    if not buyer.last_payment_header:
+        log("sys", "no signed authorization captured; skipping replay demo")
+    else:
+        replay = requests.get(
+            server.base_url + RESOURCE_PATH,
+            headers={"X-PAYMENT": buyer.last_payment_header},
+            timeout=10,
+        )
+        log("sys", f"HTTP {replay.status_code}: {replay.json().get('error')}")
 
     server.stop()
     banner("Demo complete.")
     return 0
-
-
-def _demo_replay_guard(config, buyer_wallet, tx_hash, token):
-    """Show that re-presenting an already-redeemed payment is rejected."""
-    from x402.types import PaymentPayload
-
-    requirements = config.requirements()
-    replay = PaymentPayload(
-        scheme=requirements.scheme,
-        chain_id=requirements.chain_id,
-        asset=token,
-        payer=buyer_wallet,
-        pay_to=requirements.pay_to,
-        amount=requirements.max_amount_required,
-        tx_hash=tx_hash,
-    )
-    result = config.facilitator.verify_and_settle(replay, requirements)
-    verdict = "REJECTED" if not result.ok else "ACCEPTED (!)"
-    log("seller", f"{verdict}: {result.reason}")
 
 
 def moccasin_main() -> int:

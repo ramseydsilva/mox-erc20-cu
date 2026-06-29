@@ -1,20 +1,22 @@
 """The chain layer for the x402 demo.
 
-We deliberately hide the chain behind a small ``ChainClient`` protocol so that:
+We hide the chain behind a small ``ChainClient`` protocol so the agents and the
+facilitator depend only on the protocol, and tests can run against an in-memory
+``FakeChainClient`` with no anvil node.
 
-* the seller/buyer agents and the facilitator depend only on the protocol, and
-* tests can run against an in-memory ``FakeChainClient`` with no anvil node.
-
-The real implementation, ``Web3ChainClient``, talks to a running anvil over
-JSON-RPC and settles payments as genuine ``SNEK`` ERC-20 transfers.
+Settlement is via EIP-3009: the buyer signs off-chain and the *submitter* (the
+seller) calls ``transferWithAuthorization`` and pays the gas.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
+
+from x402.types import PaymentPayload
 
 ARTIFACT_PATH = Path(__file__).resolve().parent.parent / "out" / "snek_token.json"
 
@@ -39,12 +41,19 @@ class ChainClient(Protocol):
     def balance_of(self, token: str, who: str) -> int: ...
 
     def transfer(self, token: str, sender: str, to: str, amount: int) -> str:
-        """Move ``amount`` of ``token`` from ``sender`` to ``to``; return tx hash."""
+        """Plain transfer; used to fund accounts in the demo setup."""
         ...
 
-    def get_transfer(self, tx_hash: str, token: str) -> Optional[Transfer]:
-        """Return the ``token`` Transfer settled by ``tx_hash``, or None."""
+    def transfer_with_authorization(
+        self, token: str, submitter: str, payment: PaymentPayload
+    ) -> str:
+        """Submit a signed EIP-3009 authorization; ``submitter`` pays gas.
+
+        Raises on a rejected authorization (bad signature, replay, expiry).
+        """
         ...
+
+    def get_transfer(self, tx_hash: str, token: str) -> Optional[Transfer]: ...
 
 
 # ---------------------------------------------------------------------------
@@ -75,7 +84,6 @@ class Web3ChainClient:
 
     # -- account & token setup ---------------------------------------------
     def add_account(self, private_key: str) -> str:
-        """Register a signing account; return its checksum address."""
         from eth_account import Account
 
         acct = Account.from_key(private_key)
@@ -90,7 +98,6 @@ class Web3ChainClient:
         )
 
     def deploy_token(self, deployer: str, initial_supply: int) -> str:
-        """Deploy the SNEK token from ``deployer``; return its address."""
         acct = self._account(deployer)
         factory = self._w3.eth.contract(abi=self._abi, bytecode=self._bytecode)
         tx = factory.constructor(initial_supply).build_transaction(
@@ -103,13 +110,24 @@ class Web3ChainClient:
         receipt = self._send(tx, acct)
         return receipt["contractAddress"]
 
+    def eip712_domain_name(self, token: str) -> str:
+        # eip712Domain() returns (fields, name, version, chainId, contract, salt, ext)
+        return self._contract(token).functions.eip712Domain().call()[1]
+
+    def native_balance(self, who: str) -> int:
+        from web3 import Web3
+
+        return self._w3.eth.get_balance(Web3.to_checksum_address(who))
+
     # -- ChainClient surface -----------------------------------------------
     def balance_of(self, token: str, who: str) -> int:
         from web3 import Web3
 
-        return self._contract(token).functions.balanceOf(
-            Web3.to_checksum_address(who)
-        ).call()
+        return (
+            self._contract(token)
+            .functions.balanceOf(Web3.to_checksum_address(who))
+            .call()
+        )
 
     def transfer(self, token: str, sender: str, to: str, amount: int) -> str:
         from web3 import Web3
@@ -128,7 +146,39 @@ class Web3ChainClient:
         receipt = self._send(tx, acct)
         return _normalize_hash(receipt["transactionHash"].hex())
 
+    def transfer_with_authorization(
+        self, token: str, submitter: str, payment: PaymentPayload
+    ) -> str:
+        from web3 import Web3
+
+        acct = self._account(submitter)
+        contract = self._contract(token)
+        nonce = bytes.fromhex(payment.nonce[2:])
+        sig = bytes.fromhex(payment.signature[2:])
+        r, s, v = sig[0:32], sig[32:64], sig[64]
+        tx = contract.functions.transferWithAuthorization(
+            Web3.to_checksum_address(payment.payer),
+            Web3.to_checksum_address(payment.pay_to),
+            payment.amount,
+            payment.valid_after,
+            payment.valid_before,
+            nonce,
+            v,
+            r,
+            s,
+        ).build_transaction(
+            {
+                "from": acct.address,
+                "nonce": self._w3.eth.get_transaction_count(acct.address),
+                "chainId": self.chain_id,
+            }
+        )
+        receipt = self._send(tx, acct)
+        return _normalize_hash(receipt["transactionHash"].hex())
+
     def get_transfer(self, tx_hash: str, token: str) -> Optional[Transfer]:
+        from web3.logs import DISCARD
+
         if not tx_hash.startswith("0x"):
             tx_hash = "0x" + tx_hash
         try:
@@ -137,8 +187,6 @@ class Web3ChainClient:
             return None
         if receipt is None or receipt.get("status") != 1:
             return None
-        from web3.logs import DISCARD
-
         contract = self._contract(token)
         logs = contract.events.Transfer().process_receipt(receipt, errors=DISCARD)
         for entry in logs:
@@ -179,13 +227,19 @@ def _normalize_hash(tx_hash: str) -> str:
 # Fake chain: an in-memory ledger for tests (no anvil required).
 # ---------------------------------------------------------------------------
 class FakeChainClient:
-    """A tiny in-memory ``ChainClient`` so tests don't need a real node."""
+    """In-memory ``ChainClient`` for the agent-layer tests.
+
+    Signature validity is the token contract's job (covered by the boa tests in
+    ``test_eip3009.py``); this fake reproduces the *other* guarantees the
+    facilitator relies on — replay rejection, expiry, and balance movement.
+    """
 
     def __init__(self, chain_id: int = 31337, token: str = "0xToken"):
         self.chain_id = chain_id
         self.token = token
         self._balances: dict[str, int] = {}
         self._transfers: dict[str, Transfer] = {}
+        self._used_nonces: set[tuple[str, str]] = set()
         self._counter = 0
 
     def credit(self, who: str, amount: int) -> None:
@@ -195,6 +249,30 @@ class FakeChainClient:
         return self._balances.get(who, 0)
 
     def transfer(self, token: str, sender: str, to: str, amount: int) -> str:
+        return self._move(token, sender, to, amount)
+
+    def transfer_with_authorization(
+        self, token: str, submitter: str, payment: PaymentPayload
+    ) -> str:
+        key = (payment.payer, payment.nonce)
+        if key in self._used_nonces:
+            raise ValueError("snek: authorization already used")
+        if time.time() >= payment.valid_before:
+            raise ValueError("snek: authorization expired")
+        if time.time() < payment.valid_after:
+            raise ValueError("snek: authorization not yet valid")
+        self._used_nonces.add(key)
+        return self._move(token, payment.payer, payment.pay_to, payment.amount)
+
+    def get_transfer(self, tx_hash: str, token: str) -> Optional[Transfer]:
+        # Mirror Web3ChainClient, which only returns a Transfer for the given
+        # token contract; filter by token so the fake honors the same contract.
+        transfer = self._transfers.get(tx_hash)
+        if transfer is None or transfer.token.lower() != token.lower():
+            return None
+        return transfer
+
+    def _move(self, token: str, sender: str, to: str, amount: int) -> str:
         if self._balances.get(sender, 0) < amount:
             raise ValueError("insufficient balance")
         self._balances[sender] -= amount
@@ -205,11 +283,3 @@ class FakeChainClient:
             token=token, sender=sender, receiver=to, value=amount, tx_hash=tx_hash
         )
         return tx_hash
-
-    def get_transfer(self, tx_hash: str, token: str) -> Optional[Transfer]:
-        # Mirror Web3ChainClient, which only returns a Transfer for the given
-        # token contract; filter by token so the fake honors the same contract.
-        transfer = self._transfers.get(tx_hash)
-        if transfer is None or transfer.token.lower() != token.lower():
-            return None
-        return transfer
