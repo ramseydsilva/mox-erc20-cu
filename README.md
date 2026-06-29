@@ -80,7 +80,9 @@ uv run python -m web.app     # starts anvil + deploys SNEK + serves the console
 # open http://127.0.0.1:8000
 ```
 
-Details and API reference: [`docs/web-console.md`](docs/web-console.md).
+Full product & interface guide: [`docs/web-ui.md`](docs/web-ui.md) · backend/API
+& deployment reference: [`docs/web-console.md`](docs/web-console.md) · docs index:
+[`docs/README.md`](docs/README.md).
 
 ## Prerequisites
 
@@ -151,8 +153,10 @@ tests/
   test_x402.py         agent layer: header codec + facilitator (no chain needed)
   test_web.py          console backend: registration, mandate, settle, replay
 docs/
+  README.md            docs index + "what we built and why" + rationale
+  web-ui.md            flagship product & interface guide (+ token/protocol)
   x402-demo.md         detailed walkthrough + mapping to production x402
-  web-console.md       the web interface: features, architecture, API
+  web-console.md       backend architecture, REST API, k8s deployment
 ```
 
 ## How this maps to real x402

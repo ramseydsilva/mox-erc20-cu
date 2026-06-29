@@ -1,0 +1,14 @@
+.venv
+.git
+.gitignore
+out/
+build/
+.pytest_cache
+.hypothesis
+.ruff_cache
+**/__pycache__
+*.pyc
+.deployments*
+.env
+.vscode
+docs
