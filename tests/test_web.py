@@ -9,6 +9,7 @@ an anvil node.
 
 import pytest
 from eth_account import Account
+from fastapi import HTTPException
 
 import web.app as wa
 from web.agents import ONE, AgentRegistry
@@ -121,6 +122,14 @@ def test_daily_cap_blocks_second_payment(app_state):
     assert first["status"] == "settled"
     assert second["status"] == "denied"
     assert "daily cap" in second["reason"]
+
+
+@pytest.mark.parametrize("bad", [-5, float("nan"), float("inf")])
+def test_fund_rejects_invalid_amount(app_state, bad):
+    aid = create_agent(CreateAgent(name="Research Bot"))["id"]
+    with pytest.raises(HTTPException) as exc:
+        fund_agent(aid, Fund(amount=bad))
+    assert exc.value.status_code == 422
 
 
 def test_replay_is_rejected(app_state):

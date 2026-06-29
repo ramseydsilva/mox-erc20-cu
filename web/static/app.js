@@ -17,11 +17,14 @@ async function api(method, path, body) {
   return data;
 }
 
+let toastTimer = null;
 function toast(msg, kind = "") {
   const t = $("#toast");
   t.textContent = msg;
   t.className = `toast ${kind}`;
-  setTimeout(() => t.classList.add("hidden"), 2600);
+  // Cancel any pending hide so a rapid burst of toasts doesn't hide the newest early.
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
 }
 
 /* ---------- load global state ---------- */
@@ -44,7 +47,14 @@ async function loadAgents() {
   for (const a of agents) {
     const li = document.createElement("li");
     if (a.id === selectedId) li.className = "active";
-    li.innerHTML = `<div class="a-name">${a.name}</div><div class="a-addr">${short(a.address)}</div>`;
+    // Build with textContent — agent names are user input, so never innerHTML.
+    const nameEl = document.createElement("div");
+    nameEl.className = "a-name";
+    nameEl.textContent = a.name;
+    const addrEl = document.createElement("div");
+    addrEl.className = "a-addr";
+    addrEl.textContent = short(a.address);
+    li.append(nameEl, addrEl);
     li.onclick = () => selectAgent(a.id);
     list.appendChild(li);
   }
@@ -110,8 +120,14 @@ function renderActivity(activity) {
   for (const ev of activity) {
     const li = document.createElement("li");
     const deny = /denied|rejected|exceed|not on|not yet|expired/i.test(ev.text);
-    li.innerHTML = `<span class="actor actor-${ev.actor}">${ev.actor}</span>
-      <span class="ev-text ${deny ? "ev-deny" : ""}">${ev.text}</span>`;
+    // Build with textContent — event text/actor come from the backend; never innerHTML.
+    const actorEl = document.createElement("span");
+    actorEl.className = `actor actor-${ev.actor}`;
+    actorEl.textContent = ev.actor;
+    const textEl = document.createElement("span");
+    textEl.className = `ev-text ${deny ? "ev-deny" : ""}`;
+    textEl.textContent = ev.text;
+    li.append(actorEl, textEl);
     ol.appendChild(li);
   }
   ol.scrollTop = ol.scrollHeight;
