@@ -59,7 +59,9 @@ the last:
 ```
 contracts/snek_token.vy   SNEK ERC-20 + EIP-3009 (the settlement token)
 x402/                     the protocol layer (types, eip3009 signing, chain
-                          client, facilitator, buyer/seller agents)
+                          client, facilitator, buyer/seller agents); seller hosts
+                          multiple Services — restaurant.py is the demo restaurant
+                          seller with dynamic, date/time-based pricing
 web/                      the console: FastAPI backend + agent registry/mandate
                           + the single-page UI; autonomous.py is the Claude-driven
                           buyer loop (goal in, autonomous purchases out)

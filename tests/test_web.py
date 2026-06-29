@@ -24,12 +24,14 @@ from web.app import (
     fund_agent,
     get_state,
     pay,
+    quote,
     replay,
     run_goal_endpoint,
     update_policy,
 )
+from x402 import restaurant
 from x402.chain import FakeChainClient
-from x402.seller_agent import SellerConfig, SellerServer
+from x402.seller_agent import SellerConfig, SellerServer, insight_service
 
 
 @pytest.fixture
@@ -40,7 +42,9 @@ def app_state():
     chain = FakeChainClient(chain_id=31337, token=token)
     chain.credit(deployer, 1_000_000 * ONE)
     config = SellerConfig(chain, token, seller, asset_symbol="SNEK",
-                          eip712_name="snek_token")
+                          eip712_name="snek_token",
+                          services=[insight_service(), restaurant.restaurant_service()],
+                          landing_html=restaurant.LANDING_HTML)
     server = SellerServer(config, log=lambda *a: None).start()
     state = AppState(chain, token, deployer, seller, config, server,
                      AgentRegistry(), anvil=None)
@@ -58,10 +62,14 @@ def _funded_agent(amount=100):
     return agent["id"]
 
 
-def test_state_exposes_seller_and_token(app_state):
+def test_state_exposes_services_and_token(app_state):
     st = get_state()
-    assert st["seller"]["price"] == 10 * ONE
     assert st["token"] == app_state.token
+    assert st["seller"] == app_state.seller_wallet
+    by_resource = {s["resource"]: s for s in st["services"]}
+    assert by_resource["/insight"]["price_snek"] == 10
+    assert by_resource["/reserve"]["kind"] == "restaurant"
+    assert "pricing" in by_resource["/reserve"]
 
 
 def test_register_and_fund(app_state):
@@ -177,6 +185,51 @@ def test_run_goal_requires_api_key(app_state, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         run_goal_endpoint(aid, Goal(goal="anything"))
     assert exc.value.status_code == 503
+
+
+# 2026-07-03 is a Friday; 19:00 is dinner peak → base 12 ×1.6 ×1.4 = 27, +2×2 = 31.
+FRI_DINNER = {"date": "2026-07-03", "time": "19:00", "party": 2}
+
+
+def test_restaurant_quote(app_state):
+    q = quote(Pay(resource="/reserve", params=FRI_DINNER))
+    assert q["price_snek"] == 31
+    q2 = quote(Pay(resource="/reserve", params={"date": "2026-07-07",
+                                                "time": "12:30", "party": 2}))
+    assert q2["price_snek"] == 17  # Tuesday lunch, cheaper
+
+
+def test_restaurant_quote_rejects_bad_params(app_state):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
+        quote(Pay(resource="/reserve", params={"date": "nope", "time": "19:00",
+                                               "party": 2}))
+    assert exc.value.status_code == 422
+
+
+def test_restaurant_booking_settles_dynamic_price(app_state):
+    aid = _funded_agent(100)
+    update_policy(aid, PolicyUpdate(max_per_payment=50, daily_cap=100))
+
+    res = pay(aid, Pay(resource="/reserve", params=FRI_DINNER))
+
+    assert res["status"] == "settled"
+    assert res["paid_amount"] == 31 * ONE  # the dynamically quoted price
+    assert res["resource"]["confirmation"].startswith("R-")
+    assert res["resource"]["party"] == 2
+    assert res["agent"]["balances"]["snek"] == 69 * ONE  # 100 - 31
+    assert res["agent"]["spent"] == 31 * ONE
+
+
+def test_restaurant_booking_over_cap_is_denied(app_state):
+    aid = _funded_agent(100)
+    update_policy(aid, PolicyUpdate(max_per_payment=20, daily_cap=100))  # < 31
+
+    res = pay(aid, Pay(resource="/reserve", params=FRI_DINNER))
+
+    assert res["status"] == "denied"
+    assert "exceeds max per payment" in res["reason"]
+    assert res["agent"]["spent"] == 0
 
 
 def test_replay_is_rejected(app_state):

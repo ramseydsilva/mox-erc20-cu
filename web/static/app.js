@@ -34,9 +34,6 @@ async function loadState() {
     <span class="badge">network <b>${appState.network}</b></span>
     <span class="badge">chain <b>${appState.chain_id}</b></span>
     <span class="badge">SNEK <b>${short(appState.token)}</b></span>`;
-  $("#svc-resource").textContent = appState.seller.resource;
-  $("#svc-desc").textContent = appState.seller.description;
-  $("#svc-price").textContent = `${snek(appState.seller.price)} SNEK`;
 }
 
 /* ---------- agents list ---------- */
@@ -107,12 +104,83 @@ function renderAgent(agent) {
 
   renderActivity(agent.activity);
 
+  renderServices(agent.id);
+
   // wire buttons to this agent
   $("#fund-btn").onclick = () => fund(agent.id);
   $("#policy-btn").onclick = () => savePolicy(agent.id);
-  $("#buy-btn").onclick = () => buy(agent.id);
   $("#replay-btn").onclick = () => replay(agent.id);
   $("#goal-btn").onclick = () => runGoal(agent.id);
+}
+
+/* ---------- marketplace ---------- */
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function labelled(text, input) {
+  const l = el("label", null, text + " ");
+  l.appendChild(input);
+  return l;
+}
+
+function nextFriday() {
+  const d = new Date();
+  d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7 || 7));
+  return d.toISOString().slice(0, 10);
+}
+
+function renderServices(agentId) {
+  const root = $("#services");
+  root.innerHTML = "";
+  for (const svc of appState.services || []) {
+    const block = el("div", "svc-block");
+    const head = el("div", "service");
+    const left = el("div");
+    left.appendChild(el("strong", null, svc.name));
+    left.appendChild(el("p", "muted",
+      svc.kind === "restaurant"
+        ? "Reserve a table — price varies by date, time and party size."
+        : svc.description || svc.resource));
+    head.appendChild(left);
+    if (svc.kind !== "restaurant") {
+      head.appendChild(el("span", "price", `${svc.price_snek} SNEK`));
+    }
+    block.appendChild(head);
+
+    if (svc.kind === "restaurant") {
+      const date = el("input"); date.type = "date"; date.value = nextFriday();
+      const time = el("input"); time.type = "time"; time.value = "19:00";
+      const party = el("input"); party.type = "number"; party.min = 1; party.max = 12; party.value = 2;
+      const form = el("div", "resv");
+      form.append(labelled("Date", date), labelled("Time", time), labelled("Party", party));
+      block.appendChild(form);
+
+      const priceTag = el("span", "price");
+      const quoteBtn = el("button", "btn", "Quote");
+      const bookBtn = el("button", "btn btn-primary", "Have agent book");
+      const row = el("div", "row");
+      row.append(quoteBtn, priceTag, bookBtn);
+      block.appendChild(row);
+
+      const params = () => ({ date: date.value, time: time.value, party: parseInt(party.value || "2", 10) });
+      quoteBtn.onclick = async () => {
+        try {
+          const q = await api("POST", "/api/quote", { resource: svc.resource, params: params() });
+          priceTag.textContent = `${q.price_snek} SNEK`;
+        } catch (e) { priceTag.textContent = ""; toast(e.message, "err"); }
+      };
+      bookBtn.onclick = () => buyService(agentId, svc.resource, params(), bookBtn, "Have agent book");
+    } else {
+      const buyBtn = el("button", "btn btn-primary", "Have agent buy");
+      block.appendChild(buyBtn);
+      buyBtn.onclick = () => buyService(agentId, svc.resource, {}, buyBtn, "Have agent buy");
+    }
+    root.appendChild(block);
+  }
 }
 
 function renderActivity(activity) {
@@ -143,7 +211,7 @@ async function fund(id) {
 }
 
 async function savePolicy(id) {
-  const allowed = $("#p-allowlist").checked ? [appState.seller.address] : [];
+  const allowed = $("#p-allowlist").checked ? [appState.seller] : [];
   const agent = await api("PUT", `/api/agents/${id}/policy`, {
     max_per_payment: parseFloat($("#p-max").value || "0"),
     daily_cap: parseFloat($("#p-cap").value || "0"),
@@ -154,17 +222,17 @@ async function savePolicy(id) {
   toast("Mandate saved", "ok");
 }
 
-async function buy(id) {
-  const btn = $("#buy-btn");
+async function buyService(id, resource, params, btn, label) {
   btn.disabled = true;
   btn.textContent = "Working…";
   try {
-    const res = await api("POST", `/api/agents/${id}/pay`, { path: appState.seller.resource });
+    const res = await api("POST", `/api/agents/${id}/pay`, { resource, params });
     renderAgent(res.agent);
     if (res.status === "settled") {
-      toast(`Settled ${snek(res.paid_amount)} SNEK`, "ok");
+      const conf = res.resource && res.resource.confirmation ? ` · ${res.resource.confirmation}` : "";
+      toast(`Settled ${snek(res.paid_amount)} SNEK${conf}`, "ok");
     } else if (res.status === "denied") {
-      toast("Payment refused by mandate", "err");
+      toast(`Refused by mandate: ${res.reason}`, "err");
     } else {
       toast(`Not settled: ${res.reason}`, "err");
     }
@@ -172,7 +240,7 @@ async function buy(id) {
     toast(err.message, "err");
   } finally {
     btn.disabled = false;
-    btn.textContent = "Have agent buy";
+    btn.textContent = label;
   }
 }
 
@@ -198,7 +266,7 @@ async function runGoal(id) {
 
 async function replay(id) {
   try {
-    const res = await api("POST", `/api/agents/${id}/replay`, { path: appState.seller.resource });
+    const res = await api("POST", `/api/agents/${id}/replay`, {});
     renderAgent(res.agent);
     toast(res.status === "rejected" ? "Replay rejected on-chain" : "Replay accepted (!)",
           res.status === "rejected" ? "ok" : "err");

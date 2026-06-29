@@ -110,9 +110,21 @@ price and try to buy — the mandate refuses and the agent never signs.
 
 ### 3 · Marketplace
 
-The seller's `/insight` service is listed with its price. **Have agent buy**
-kicks off the full x402 flow. **Attempt replay** re-sends the agent's last signed
-authorization to demonstrate that it is rejected on-chain.
+The marketplace lists the seller's services, each settled in SNEK over x402:
+
+- **Market insight** — a flat-priced (10 SNEK) report. **Have agent buy** runs the
+  full x402 flow.
+- **The Gilded Fork** (restaurant) — reserve a table for a price that **varies by
+  date, time and party size** (dinner and weekends cost more, plus a per-guest
+  surcharge). Pick a date/time/party, hit **Quote** to preview the price, then
+  **Have agent book**. It's a real little x402 seller with its own landing page
+  (`GET /` on the seller) and a `GET /reserve?date=&time=&party=` endpoint that
+  returns the dynamic quote as a `402`.
+
+**Attempt replay** re-sends the agent's last signed authorization (to the same
+resource) to demonstrate that it's rejected on-chain. Dynamic pricing makes the
+mandate bite: set *max per payment* below the quoted price and the agent refuses
+to sign.
 
 ### 4 · Autonomous goal
 

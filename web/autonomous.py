@@ -64,11 +64,13 @@ TOOLS = [
     {
         "name": "buy",
         "description": (
-            "Purchase a service by its resource path (e.g. \"/insight\"). "
-            "Settlement happens on-chain via a signed authorization; the spending "
-            "mandate is enforced before signing, so an over-limit or "
-            "off-allowlist request is refused. Returns the settlement result and, "
-            "on success, the delivered resource."
+            "Purchase / reserve a service by its resource path (e.g. \"/insight\" "
+            "or \"/reserve\"). For services that need parameters — like the "
+            "restaurant \"/reserve\", which takes date, time and party — pass them "
+            "in `params`; the price is computed from them. Settlement happens "
+            "on-chain via a signed authorization; the spending mandate is enforced "
+            "before signing, so an over-limit or off-allowlist request is refused. "
+            "Returns the settlement result and, on success, the delivered resource."
         ),
         "input_schema": {
             "type": "object",
@@ -76,7 +78,14 @@ TOOLS = [
                 "resource": {
                     "type": "string",
                     "description": "The service resource path to buy.",
-                }
+                },
+                "params": {
+                    "type": "object",
+                    "description": (
+                        "Parameters for the service, if any. For \"/reserve\": "
+                        "date (YYYY-MM-DD), time (HH:MM, 24h), party (integer)."
+                    ),
+                },
             },
             "required": ["resource"],
         },
@@ -101,7 +110,7 @@ def run_goal(
     goal: str,
     services_fn: Callable[[], dict],
     status_fn: Callable[[], dict],
-    buy_fn: Callable[[str], dict],
+    buy_fn: Callable[[str, dict], dict],
     log: Callable[[str, str], object],
     client=None,
     max_rounds: int = 8,
@@ -172,9 +181,12 @@ def _dispatch(name, inp, services_fn, status_fn, buy_fn, log):
         log("agent", "checking wallet balance and mandate")
         return status_fn(), None
     if name == "buy":
-        resource = (inp or {}).get("resource", "")
-        log("agent", f"deciding to buy {resource}")
-        return buy_fn(resource), None
+        inp = inp or {}
+        resource = inp.get("resource", "")
+        params = inp.get("params") or {}
+        detail = f"{resource} {params}" if params else resource
+        log("agent", f"deciding to buy {detail}")
+        return buy_fn(resource, params), None
     if name == "done":
         return {"acknowledged": True}, (inp or {}).get("summary", "")
     return {"error": f"unknown tool {name}"}, None
