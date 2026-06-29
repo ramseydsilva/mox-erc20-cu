@@ -1,0 +1,23 @@
+# Build the ai-wallet image and deploy it via GitOps (same pipeline as isc).
+# On push to main or manual dispatch: build -> ECR (OIDC) -> bump tag in
+# iscadvisory/cloud -> ArgoCD rolls it out.
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  deploy:
+    uses: iscadvisory/scripts/.github/workflows/build-deploy.yml@55ffac5567187483a34579ce1f2c808132370a15
+    with:
+      aws_region: ca-central-1
+      aws_role_arn: arn:aws:iam::162613407173:role/github-actions-ci
+      ecr_repository: ai-wallet
+      image_repo_uri: 162613407173.dkr.ecr.ca-central-1.amazonaws.com/ai-wallet
+      gitops_repo: iscadvisory/cloud
+      gitops_manifest: apps/workloads/apps/ai-wallet/ai-wallet.yaml
+    secrets:
+      gitops_deploy_key: ${{ secrets.GITOPS_DEPLOY_KEY }}
