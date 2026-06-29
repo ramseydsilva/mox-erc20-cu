@@ -52,8 +52,10 @@ def requirements():
     )
 
 
-def _payment(requirements, *, amount=PRICE, payer=BUYER, to=None, nonce="0x01",
-             valid_before=None):
+# EIP-3009 nonces are bytes32 (32 bytes, 0x-prefixed hex) — keep the test
+# payloads faithful so this helper is safe if reused with a real chain client.
+def _payment(requirements, *, amount=PRICE, payer=BUYER, to=None,
+             nonce="0x" + "01" * 32, valid_before=None):
     return PaymentPayload(
         scheme=requirements.scheme,
         chain_id=requirements.chain_id,
@@ -107,7 +109,7 @@ def test_wrong_chain_rejected(chain, requirements):
 
 def test_replay_rejected(chain, requirements):
     fac = Facilitator(chain, submitter=SUBMITTER)
-    payment = _payment(requirements, nonce="0xabcd")
+    payment = _payment(requirements, nonce="0x" + "ab" * 32)
     assert fac.verify_and_settle(payment, requirements).ok
     # Re-submitting the same signed authorization (same nonce) must fail.
     replayed = fac.verify_and_settle(payment, requirements)
