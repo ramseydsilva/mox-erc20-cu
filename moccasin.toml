@@ -17,6 +17,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["snekmate==0.1.1"]
 src = "contracts"
+dot_env = ".env"
+
+[networks.sepolia]
+url = "$SEPOLIA_RPC_URL"
+save_to_db = false
 
 [tool.moccasin.project]
 src = "contracts"
