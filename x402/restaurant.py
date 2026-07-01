@@ -75,6 +75,8 @@ def restaurant_service() -> Service:
         name=RESTAURANT_NAME,
         quote=lambda q: quote_price(q.get("date"), q.get("time"), q.get("party")),
         fulfill=_fulfill,
+        kind="parameterized",
+        pricing=pricing_rules(),
     )
 
 
