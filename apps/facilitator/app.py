@@ -13,10 +13,14 @@ gas**, then relays the seller's fulfilment back to the buyer.
 
 from __future__ import annotations
 
+import itertools
+from collections import deque
+
 import requests
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
+from apps.facilitator.observer import OBSERVER_HTML
 from x402 import (
     Facilitator,
     PaymentRequirements,
@@ -36,8 +40,24 @@ def build_facilitator_app(
     # The facilitator is the on-chain settler: it submits and pays the gas.
     settler = Facilitator(chain, submitter=facilitator_wallet)
 
+    # An in-memory feed of relay steps so the observer UI can watch the exchange.
+    events: deque[dict] = deque(maxlen=500)
+    seq = itertools.count(1)
+
+    def record(actor: str, text: str) -> None:
+        events.append({"seq": next(seq), "actor": actor, "text": text})
+
     def _seller(seller_id: str) -> str | None:
         return sellers.get(seller_id)
+
+    @app.get("/", response_class=HTMLResponse)
+    def observer():
+        # A self-contained dashboard that polls /directory and /events.
+        return OBSERVER_HTML
+
+    @app.get("/events")
+    def event_feed(after: int = 0):
+        return {"events": [e for e in events if e["seq"] > after]}
 
     @app.get("/balance/{address}")
     def balance(address: str):
@@ -81,10 +101,12 @@ def build_facilitator_app(
         if q.status_code != 200:
             return JSONResponse(_safe_json(q), status_code=q.status_code)
         requirements = q.json()["requirements"]
+        price = int(requirements["max_amount_required"]) / 10**18
 
         # 2. No payment yet -> hand the buyer the 402 quote.
         header = request.headers.get("X-PAYMENT")
         if not header:
+            record("buyer", f"asks {seller_id} to price {res} — quoted {price:g} SNEK")
             return JSONResponse({"accepts": [requirements]}, status_code=402)
 
         try:
@@ -92,23 +114,30 @@ def build_facilitator_app(
         except Exception:
             return JSONResponse({"error": "malformed X-PAYMENT header"}, status_code=400)
 
+        record("buyer", f"presents a signed authorization for {res} ({price:g} SNEK)")
+
         # 3. The seller verifies the signature (its gate).
         v = requests.post(f"{base}/verify",
                           json={"requirements": requirements, "payment": payment.to_json()},
                           timeout=_TIMEOUT).json()
         if not v.get("ok"):
+            record("seller", f"rejected the signature: {v.get('reason')}")
             return JSONResponse({"error": f"seller rejected: {v.get('reason')}",
                                  "accepts": [requirements]}, status_code=402)
+        record("seller", "verified the signature ✓")
 
         # 4. We settle on-chain and pay the gas.
         result = settler.verify_and_settle(payment, PaymentRequirements.from_json(requirements))
         if not result.ok:
+            record("facilitator", f"settlement failed: {result.reason}")
             return JSONResponse({"error": result.reason, "accepts": [requirements]},
                                 status_code=402)
+        record("facilitator", f"settled on-chain, paid the gas · tx {result.receipt.tx_hash[:12]}…")
 
         # 5. The seller fulfils; relay the goods + settlement receipt to the buyer.
         goods = requests.post(f"{base}/fulfill", json={"resource": res, "params": params},
                               timeout=_TIMEOUT).json()["goods"]
+        record("seller", f"fulfilled {res} — delivered the goods")
         return JSONResponse(
             goods, headers={"X-PAYMENT-RESPONSE": encode_receipt_header(result.receipt)}
         )
