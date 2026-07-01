@@ -1,9 +1,10 @@
-"""EIP-3009 typed-data signing for the buyer agent.
+"""EIP-3009 typed-data signing and recovery.
 
 The buyer never broadcasts a transaction. Instead it signs an EIP-712
-``TransferWithAuthorization`` message off-chain; the seller submits it. This
-module builds and signs that message so the signature recovers to the buyer
-inside the token's ``transferWithAuthorization``.
+``TransferWithAuthorization`` message off-chain (``sign_authorization``); the
+facilitator submits it. A seller (or anyone) can independently verify that
+signature off-chain — no chain access needed — via ``recover_signer``, which
+rebuilds the identical typed data and recovers the address that signed it.
 """
 
 from __future__ import annotations
@@ -58,18 +59,8 @@ def new_nonce() -> bytes:
     return os.urandom(32)
 
 
-def sign_authorization(
-    private_key,
-    *,
-    name: str,
-    version: str,
-    chain_id: int,
-    verifying_contract: str,
-    auth: Authorization,
-    primary_type: str = TRANSFER_TYPE,
-) -> SignedAuthorization:
-    """Sign an EIP-3009 authorization with the buyer's key (no gas, no tx)."""
-    full_message = {
+def _full_message(name, version, chain_id, verifying_contract, auth, primary_type):
+    return {
         "types": {"EIP712Domain": _DOMAIN_FIELDS, primary_type: _AUTH_FIELDS},
         "domain": {
             "name": name,
@@ -87,9 +78,50 @@ def sign_authorization(
             "nonce": auth.nonce,
         },
     }
-    signable = encode_typed_data(full_message=full_message)
+
+
+def sign_authorization(
+    private_key,
+    *,
+    name: str,
+    version: str,
+    chain_id: int,
+    verifying_contract: str,
+    auth: Authorization,
+    primary_type: str = TRANSFER_TYPE,
+) -> SignedAuthorization:
+    """Sign an EIP-3009 authorization with the buyer's key (no gas, no tx)."""
+    signable = encode_typed_data(
+        full_message=_full_message(
+            name, version, chain_id, verifying_contract, auth, primary_type
+        )
+    )
     signed = Account.sign_message(signable, private_key)
     sig = bytes(signed.signature)
     return SignedAuthorization(
         authorization=auth, v=sig[64], r=sig[0:32], s=sig[32:64], signature=sig
     )
+
+
+def recover_signer(
+    *,
+    name: str,
+    version: str,
+    chain_id: int,
+    verifying_contract: str,
+    auth: Authorization,
+    signature: bytes,
+    primary_type: str = TRANSFER_TYPE,
+) -> str:
+    """Recover the address that signed this authorization, off-chain.
+
+    Rebuilds the identical EIP-712 typed data and runs ecrecover. The seller
+    uses this to verify a payment is genuinely from the claimed payer without
+    touching the chain. Returns the recovered (checksummed) address.
+    """
+    signable = encode_typed_data(
+        full_message=_full_message(
+            name, version, chain_id, verifying_contract, auth, primary_type
+        )
+    )
+    return Account.recover_message(signable, signature=bytes(signature))
