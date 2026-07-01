@@ -9,7 +9,8 @@ made.
 
 | Doc | What it covers |
 |---|---|
-| [`web-ui.md`](web-ui.md) | **The flagship guide.** The product, the interface screen-by-screen, the underlying token + EIP-3009 + x402 machinery, a full end-to-end payment, and the design rationale. Read this first. |
+| [`architecture.md`](architecture.md) | **New to the project? Start here.** A layer-by-layer codebase walkthrough for someone with intermediate programming but basic blockchain experience — token → x402 → console → deploy, with jargon sidebars and a glossary. |
+| [`web-ui.md`](web-ui.md) | **The flagship guide.** The product, the interface screen-by-screen, the underlying token + EIP-3009 + x402 machinery, a full end-to-end payment, and the design rationale. |
 | [`x402-demo.md`](x402-demo.md) | The command-line demo, the x402 handshake in depth, and how this local setup maps to (and differs from) production x402. |
 | [`web-console.md`](web-console.md) | Backend architecture, the REST API reference, and the Kubernetes/ArgoCD deployment. |
 
