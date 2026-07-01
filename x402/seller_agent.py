@@ -47,6 +47,11 @@ class Service:
     name: str
     quote: Callable[[dict], tuple[int, str]]
     fulfill: Callable[[dict], dict]
+    # Directory metadata: "flat" (price known with no params) or "parameterized"
+    # (e.g. the restaurant — price depends on the request). ``pricing`` carries
+    # human/agent-readable rules for parameterized services.
+    kind: str = "flat"
+    pricing: dict | None = None
 
 
 def insight_service() -> Service:
@@ -63,7 +68,7 @@ def insight_service() -> Service:
         }
 
     return Service(resource=RESOURCE_PATH, name="Market insight",
-                   quote=quote, fulfill=fulfill)
+                   quote=quote, fulfill=fulfill, kind="flat")
 
 
 class SellerConfig:
