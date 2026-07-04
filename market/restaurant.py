@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 
-from x402.seller_agent import Service
+from market.seller_agent import Service
 
 ONE = 10**18
 RESERVE_PATH = "/reserve"

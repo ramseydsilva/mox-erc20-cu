@@ -5,7 +5,7 @@ servers, no API key."""
 from types import SimpleNamespace
 
 from apps.buyer.autonomous import run_goal
-from x402 import PaymentDeclined
+from market import PaymentDeclined
 
 ONE = 10**18
 

@@ -29,9 +29,9 @@ from web.app import (
     run_goal_endpoint,
     update_policy,
 )
-from x402 import restaurant
-from x402.chain import FakeChainClient
-from x402.seller_agent import SellerConfig, SellerServer, insight_service
+from market import restaurant
+from market.chain import FakeChainClient
+from market.seller_agent import SellerConfig, SellerServer, insight_service
 
 
 @pytest.fixture

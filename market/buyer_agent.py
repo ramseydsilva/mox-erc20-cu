@@ -18,8 +18,8 @@ from typing import Callable, Optional
 
 import requests
 
-from x402.eip3009 import Authorization, new_nonce, sign_authorization
-from x402.types import (
+from market.eip3009 import Authorization, new_nonce, sign_authorization
+from market.types import (
     PaymentPayload,
     PaymentRequirements,
     decode_receipt_header,

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
 
-from x402.types import PaymentPayload
+from market.types import PaymentPayload
 
 ARTIFACT_PATH = Path(__file__).resolve().parent.parent / "out" / "snek_token.json"
 

@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from x402.chain import ChainClient
-from x402.types import PaymentPayload, PaymentRequirements, SettlementReceipt
+from market.chain import ChainClient
+from market.types import PaymentPayload, PaymentRequirements, SettlementReceipt
 
 
 @dataclass(frozen=True)

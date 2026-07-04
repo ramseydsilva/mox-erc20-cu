@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from apps.facilitator.observer import OBSERVER_HTML
-from x402 import (
+from market import (
     Facilitator,
     PaymentRequirements,
     decode_payment_header,

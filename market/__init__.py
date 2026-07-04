@@ -26,17 +26,17 @@ must never import the application packages (``web``, ``apps``). Those depend on
 it, not the other way around.
 """
 
-from x402.buyer_agent import BuyerAgent, PaymentDeclined, PurchaseOutcome
-from x402.chain import ChainClient, FakeChainClient, Transfer, Web3ChainClient
-from x402.eip3009 import (
+from market.buyer_agent import BuyerAgent, PaymentDeclined, PurchaseOutcome
+from market.chain import ChainClient, FakeChainClient, Transfer, Web3ChainClient
+from market.eip3009 import (
     Authorization,
     SignedAuthorization,
     new_nonce,
     recover_signer,
     sign_authorization,
 )
-from x402.facilitator import Facilitator, VerificationResult
-from x402.seller_agent import (
+from market.facilitator import Facilitator, VerificationResult
+from market.seller_agent import (
     PRICE_WEI,
     RESOURCE_PATH,
     SellerConfig,
@@ -44,7 +44,7 @@ from x402.seller_agent import (
     Service,
     insight_service,
 )
-from x402.types import (
+from market.types import (
     SCHEME,
     PaymentPayload,
     PaymentRequirements,
@@ -54,7 +54,7 @@ from x402.types import (
     encode_payment_header,
     encode_receipt_header,
 )
-from x402.verify import verify_authorization
+from market.verify import verify_authorization
 
 __all__ = [
     # wire types

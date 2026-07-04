@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from typing import Callable, Optional
 
-from x402 import PaymentDeclined
+from market import PaymentDeclined
 
 MODEL = "claude-opus-4-8"
 

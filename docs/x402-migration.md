@@ -1,0 +1,97 @@
+# Migrating to the official x402 rails
+
+We originally hand-rolled the entire x402/EIP-3009 payment primitive (signing,
+verification, on-chain settlement) in a local package. This documents the
+migration to the **official `x402` SDK** (x402 Foundation, PyPI `x402==2.14.0`)
+plus a real **facilitator** that does verify+settle, so we stop maintaining
+crypto/settlement code and keep only our differentiation (autonomous buyer,
+marketplace/directory, observer, spending mandates, seller business logic).
+
+**Locked decisions:** Base Sepolia testnet via the free public facilitator
+(`https://x402.org/facilitator`, no CDP keys); our facilitator stays a
+transparent **gateway** (directory + relay + observer); a hermetic **offline
+mode** is retained via a fake facilitator.
+
+## Phase A spike — findings (verified against the installed SDK)
+
+The spike stood up the real SDK seller middleware + real SDK client against a
+`FakeFacilitatorClient`, fully offline. Everything below is confirmed by running
+code (`tests/test_x402_sdk.py`), not docs.
+
+### Package / name collision
+- The SDK imports as top-level **`x402`** — the exact name of our old local
+  package. They cannot coexist. **Resolved** by renaming our package
+  `x402/ → market/` (a pure, behavior-preserving rename; the 52-test suite stayed
+  green). `import x402` now resolves to the SDK; `market` is ours.
+
+### Real import paths (the docs' `x402.http.middleware.fastapi` path is correct;
+some class names differ)
+```python
+from x402 import x402ResourceServer, x402ClientSync            # async server, sync client
+from x402.http.middleware.fastapi import PaymentMiddlewareASGI
+from x402.http.types import RouteConfig, PaymentOption
+from x402.http.clients.requests import x402_requests
+from x402.mechanisms.evm.exact.register import (
+    register_exact_evm_server, register_exact_evm_client,      # helpers > manual scheme wiring
+)
+from x402.mechanisms.evm.signers import EthAccountSigner
+from x402.schemas import VerifyResponse, SettleResponse, SupportedResponse, SupportedKind
+```
+
+### Seller wiring
+```python
+server = x402ResourceServer(facilitator_client)   # facilitator_client = HTTPFacilitatorClient | FakeFacilitatorClient
+register_exact_evm_server(server, "eip155:84532")
+routes = {"GET /insight": RouteConfig(accepts=[PaymentOption(
+    scheme="exact", pay_to=wallet, price="$0.01", network="eip155:84532")])}
+app.add_middleware(PaymentMiddlewareASGI, routes=routes, server=server)
+```
+
+### Dynamic pricing (the restaurant) — natively supported ✅
+`PaymentOption.price` accepts a callable `DynamicPrice = Callable[[HTTPRequestContext], Price]`.
+Read query params off the context adapter; return a `"$X.XX"` string:
+```python
+def price_reserve(ctx):
+    params = ctx.adapter.get_query_params() or {}
+    return f"${compute(params):.2f}"
+```
+Confirmed: `?party=4` at $0.10/guest → the 402 quotes `400000` atomic USDC (6dp).
+**No need for the lower-level server API** we planned as a fallback.
+
+### The wire (what our gateway/observer/quote read)
+- **402 (unpaid):** requirements ride in the base64 **`payment-required`** header
+  (JSON: `{x402Version, resource:{url,description,mimeType}, accepts:[{scheme,
+  network, asset, amount, payTo, maxTimeoutSeconds, extra:{name,version}}]}`).
+  Price for `quote()` = `accepts[0].amount` (atomic units). The body is `{}`.
+- **200 (paid):** the settlement receipt rides in the base64 **`payment-response`**
+  header (JSON: `{success, transaction, network}`). The observer reads the tx here.
+
+### Offline mechanism (why no RPC is needed)
+The exact-EVM **server** scheme resolves the USDC asset address + EIP-712 domain
+(`name="USDC"`, `version="2"`) from **static `NETWORK_CONFIG` constants** for
+`eip155:84532` — no chain call to build the 402. EIP-3009 **signing** is pure
+EIP-712 typed-data signing — no chain call. So with a fake facilitator that
+stubs verify/settle, the entire real path runs with zero network. Real crypto
+verification + settlement occur only in live mode against a real facilitator.
+
+### Fake facilitator contract
+`apps/testing/fake_facilitator.py` implements the SDK `FacilitatorClient`
+protocol: **async** `verify(payload, requirements) -> VerifyResponse(is_valid=True)`,
+**async** `settle(...) -> SettleResponse(success=True, transaction=<synthetic>, network)`,
+**sync** `get_supported() -> SupportedResponse(kinds=[exact @ network])`. It records
+calls so tests/observer can assert on them.
+
+### Bonus found for later phases
+- `register_exact_evm_client(client, signer, networks=None, policies=[...])` exposes
+  a client-side **`policies`** hook + `client.register_policy(...)`. Candidate for
+  the spending **mandate** in Phase C (alongside/instead of our quote-then-check).
+- The SDK ships a paywall UI + Bazaar discovery metadata (`RouteConfig.service_name/
+  tags/icon_url`) — potentially relevant to our directory/observer later.
+
+## Status
+- **Phase A (done):** SDK installed; collision resolved; `FakeFacilitatorClient`
+  + one green offline E2E test (flat + dynamic) on the real SDK.
+- **Phase B/C/D:** seller (real resource server) → buyer + mandate → gateway +
+  observer + demo (offline + live). The doomed `market/` primitives
+  (`eip3009`, `verify`, `facilitator`, `types`, `buyer_agent`, most of `chain`)
+  are deleted as their callers migrate.

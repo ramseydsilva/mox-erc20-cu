@@ -32,8 +32,8 @@ from eth_account import Account
 from apps.buyer import BuyerClient
 from apps.facilitator import build_facilitator_app
 from apps.seller import build_seller_app
-from x402 import Web3ChainClient, insight_service
-from x402 import restaurant
+from market import Web3ChainClient, insight_service
+from market import restaurant
 
 ONE = 10**18
 RPC_URL = "http://127.0.0.1:8545"
