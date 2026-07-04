@@ -1,11 +1,12 @@
-"""Run a seller service standalone:
+"""Run the seller as a real x402 resource server:
 
-    SELLER_WALLET=0x... TOKEN_ADDRESS=0x... python -m apps.seller
+    SELLER_WALLET=0x... python -m apps.seller                 # offline (fake facilitator)
+    MODE=live SELLER_WALLET=0x... python -m apps.seller       # settles on Base Sepolia via x402.org
 
-Config via env: SELLER_NAME, SELLER_WALLET (address that receives payment — no
-private key needed, the seller never signs or settles), TOKEN_ADDRESS, CHAIN_ID,
-EIP712_NAME, HOST, SELLER_PORT. The orchestrated multi-process launcher (that
-deploys the token and wires ports) is Phase 3.
+Config via env: SELLER_NAME, SELLER_WALLET (address that receives USDC — no
+private key needed; the seller never signs or settles), MODE (offline|live,
+default offline), NETWORK (CAIP-2, default eip155:84532 = Base Sepolia),
+FACILITATOR_URL (override the live facilitator), HOST, SELLER_PORT.
 """
 
 from __future__ import annotations
@@ -14,19 +15,24 @@ import os
 
 import uvicorn
 
-from apps.seller import build_seller_app
-from market import insight_service
-from market.restaurant import restaurant_service
+from apps.seller.facilitator_client import DEFAULT_NETWORK, make_facilitator_client
+from apps.seller.x402_app import build_x402_seller_app
+from market.catalog import insight_service
+from market.reservations import LANDING_HTML, restaurant_service
 
 
 def main():
-    app = build_seller_app(
+    mode = os.environ.get("MODE", "offline")
+    network = os.environ.get("NETWORK", DEFAULT_NETWORK)
+    facilitator = make_facilitator_client(mode, network=network,
+                                          url=os.environ.get("FACILITATOR_URL"))
+    app = build_x402_seller_app(
         name=os.environ.get("SELLER_NAME", "The Gilded Fork"),
         wallet=os.environ["SELLER_WALLET"],
-        token=os.environ["TOKEN_ADDRESS"],
-        chain_id=int(os.environ.get("CHAIN_ID", "31337")),
         services=[insight_service(), restaurant_service()],
-        eip712_name=os.environ.get("EIP712_NAME", "snek_token"),
+        facilitator=facilitator,
+        network=network,
+        landing_html=LANDING_HTML,
     )
     uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"),
                 port=int(os.environ.get("SELLER_PORT", "8100")))
