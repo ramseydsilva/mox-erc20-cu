@@ -144,9 +144,28 @@ calls so tests/observer can assert on them.
     `test_demo_launcher.py`, `test_buyer_autonomous.py`.
   - **Deleted:** `apps/seller/app.py`, `apps/buyer/client.py`, `market/verify.py`,
     `script/run_x402_demo.py`, `tests/test_verify.py`.
-- **Phase E (remaining):** migrate the web **console** (`web/`, `web/agents.py`)
-  off the old primitives onto the new stack. The console still uses the legacy
-  in-process seller + `Web3ChainClient` + `BuyerAgent` + old `SpendingPolicy`, so
-  the remaining `market/` primitives (`eip3009`, `chain`, `types`, `facilitator`,
-  `buyer_agent`, `seller_agent`, old `restaurant`) are kept alive **only** for it.
-  Migrating the console lets us delete them and realize the full ~700-line removal.
+- **Phase E (done):** the console is migrated and the primitives are **deleted**.
+  - `web/agents.py` — agents now carry a USD `Mandate` (from `apps.buyer.mandate`),
+    not a wei `SpendingPolicy`; no chain, no funding, no balances.
+  - `web/app.py` — rewritten: brings up a real x402 seller + our gateway
+    in-process (offline fake facilitator by default; `MODE=live` for Base Sepolia),
+    and each agent buys via a per-agent `X402BuyerClient` with its mandate enforced
+    before signing. Reuses `apps.buyer.autonomous` (deleted `web/autonomous.py`).
+    Dropped the chain-specific `fund` / balances / on-chain `replay` features.
+  - Frontend (`web/static/index.html`, `app.js`) updated for USD + mandate; the
+    `styles.css` is reused.
+  - **Deleted the ~700 lines this migration was about:** `market/eip3009.py`,
+    `chain.py`, `types.py`, `facilitator.py`, `buyer_agent.py`, `seller_agent.py`,
+    old `restaurant.py`, plus `tests/test_x402.py`, `test_eip3009.py`,
+    `test_autonomous.py`. `market/` is now just `catalog.py` + `reservations.py`.
+  - Tests: `tests/test_web.py` rewritten (FastAPI TestClient drives the real
+    lifespan bring-up offline): marketplace discovery, mandate denial, settlement,
+    dynamic pricing.
+
+## Result
+
+The whole payment primitive is gone; we settle through the real x402 rails. What
+remains is our product: the autonomous Claude buyer, the marketplace/directory +
+observer gateway, the USD spending mandates, and the seller business logic. The
+Vyper SNEK token (`contracts/`, `script/deploy.py`, `tests/test_token.py`) is the
+repo's original ERC-20 and is kept as-is — it's independent of the x402 app layer.

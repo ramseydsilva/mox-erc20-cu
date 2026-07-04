@@ -8,11 +8,10 @@ import pytest
 import requests as plain
 from eth_account import Account
 
-from apps.buyer import Mandate, SpendingPolicy
+from apps.buyer import Mandate, PaymentDeclined, SpendingPolicy
 from apps.buyer.autonomous import run_goal
 from apps.demo import build_topology
 from apps.testing import FakeFacilitatorClient
-from market import PaymentDeclined
 from market.catalog import insight_service
 from market.reservations import restaurant_service
 

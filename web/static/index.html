@@ -12,7 +12,7 @@
         <span class="logo">⚡</span>
         <div>
           <h1>Agent Payments Console</h1>
-          <p class="subtitle">Register an AI agent and let it pay over x402 · gasless EIP-3009 settlement</p>
+          <p class="subtitle">Register an AI agent and let it pay over x402 · USDC settlement, gasless for the agent</p>
         </div>
       </div>
       <div class="badges" id="net-badges"></div>
@@ -35,7 +35,7 @@
       <section class="panel" id="panel">
         <div class="empty" id="empty-state">
           <p>Register an agent to begin.</p>
-          <p class="muted">You'll create its wallet, fund it with SNEK, grant a spending mandate, and watch it transact.</p>
+          <p class="muted">You'll create its wallet, grant a spending mandate, and watch it transact over x402.</p>
         </div>
 
         <div id="agent-detail" class="agent-detail hidden">
@@ -43,43 +43,21 @@
           <div class="agent-header">
             <div>
               <h2 id="d-name"></h2>
-              <code id="d-address" class="addr" title="Copy" ></code>
+              <code id="d-address" class="addr" title="Copy"></code>
             </div>
-            <div class="balances">
-              <div class="bal">
-                <span class="bal-num" id="d-snek">0</span>
-                <span class="bal-unit">SNEK</span>
-              </div>
-              <div class="bal">
-                <span class="bal-num" id="d-eth">0</span>
-                <span class="bal-unit">ETH <span class="pill pill-ok" id="gasless-pill">gasless</span></span>
-              </div>
-            </div>
+            <span class="pill pill-ok" id="gasless-pill">gasless for the agent</span>
           </div>
 
           <div class="cards">
-            <!-- Fund -->
-            <div class="card">
-              <h3>1 · Fund</h3>
-              <p class="muted">Top the agent up with SNEK from the faucet. It never needs ETH.</p>
-              <div class="row">
-                <input id="fund-amount" type="number" value="100" min="0" step="1" />
-                <button class="btn" id="fund-btn">Fund SNEK</button>
-              </div>
-            </div>
-
             <!-- Mandate -->
             <div class="card">
-              <h3>2 · Spending mandate</h3>
-              <p class="muted">The limits you authorize. Checked <em>before</em> every signature.</p>
-              <label>Max per payment (SNEK)
+              <h3>1 · Spending mandate</h3>
+              <p class="muted">The limits you authorize, in USD. Checked <em>before</em> every signature.</p>
+              <label>Max per payment ($)
                 <input id="p-max" type="number" min="0" step="1" />
               </label>
-              <label>Daily cap (SNEK)
+              <label>Daily cap ($)
                 <input id="p-cap" type="number" min="0" step="1" />
-              </label>
-              <label>Authorization validity (seconds)
-                <input id="p-validity" type="number" min="1" step="1" />
               </label>
               <label class="check">
                 <input id="p-allowlist" type="checkbox" />
@@ -94,23 +72,20 @@
 
             <!-- Marketplace -->
             <div class="card">
-              <h3>3 · Marketplace</h3>
-              <p class="muted">Services the agent can buy. Each settles in SNEK over x402.</p>
+              <h3>2 · Marketplace</h3>
+              <p class="muted">Services the agent can buy. Each settles in USDC over x402.</p>
               <div id="services"></div>
-              <div class="row">
-                <button class="btn btn-ghost" id="replay-btn" title="Re-send the last signed authorization">Attempt replay</button>
-              </div>
               <p class="hint">Tip: set <em>max per payment</em> below a price to watch the mandate refuse to sign.</p>
             </div>
 
             <!-- Autonomous -->
             <div class="card">
-              <h3>4 · Autonomous goal</h3>
+              <h3>3 · Autonomous goal</h3>
               <p class="muted">Hand the agent a goal in plain English. Claude
               decides what to buy and pays — within the mandate.</p>
               <label>Goal
                 <input id="goal-input" type="text"
-                  value="Book a table for 2 this Friday around 7pm if it's 35 SNEK or less." />
+                  value="Book a table for 2 this Friday around 7pm if it's $35 or less." />
               </label>
               <button class="btn btn-primary" id="goal-btn">Run agent autonomously</button>
               <p class="hint">Needs <code>ANTHROPIC_API_KEY</code> on the server.</p>
