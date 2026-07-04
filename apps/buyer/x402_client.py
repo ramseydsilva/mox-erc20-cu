@@ -14,7 +14,7 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests as plain
 
@@ -91,11 +91,16 @@ class X402BuyerClient:
                 raise PaymentDeclined(f"policy: {reason}")
             self._log("policy", "approved by mandate")
 
+        path = _path(buy_url)
+        self._log("buyer", f"signs an authorization for {path} (${q['price_usd']:g})")
         with x402_requests(self._client) as session:
             r = session.get(_with_params(buy_url, params))
         r.raise_for_status()
 
         receipt = _decode_receipt(r.headers.get("payment-response")) or {}
+        tx = receipt.get("transaction", "")
+        self._log("facilitator", f"settled via the facilitator{f' · tx {tx[:12]}…' if tx else ''}")
+        self._log("seller", f"delivered {path}")
         if self._mandate is not None:
             self._mandate.record(q["price_usd"])
         return PurchaseOutcome(
@@ -109,6 +114,10 @@ class X402BuyerClient:
         # The buyer has no chain client; balance is surfaced by the gateway
         # (Phase D wires GET /balance). Kept for interface compatibility.
         return {}
+
+
+def _path(url: str) -> str:
+    return urlparse(url).path or url
 
 
 def _with_params(url: str, params: dict | None) -> str:

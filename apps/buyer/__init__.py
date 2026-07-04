@@ -1,12 +1,12 @@
-"""Buyer client — a standalone buyer party with its own wallet.
+"""Buyer party — a standalone buyer with its own wallet.
 
-Discovers what's for sale from the facilitator's directory, then buys by pointing
-the x402 client loop (``x402.BuyerAgent``) at the facilitator's relay. It only
-ever **signs** — the facilitator settles and pays gas.
+Discovers what's for sale from the gateway directory and pays sellers directly via
+the official x402 client (``X402BuyerClient``), enforcing an optional spending
+``Mandate`` before signing. It only ever **signs** — the seller's facilitator
+settles and pays gas.
 """
 
-from apps.buyer.client import BuyerClient
 from apps.buyer.mandate import Mandate, SpendingPolicy
 from apps.buyer.x402_client import PurchaseOutcome, X402BuyerClient
 
-__all__ = ["BuyerClient", "X402BuyerClient", "PurchaseOutcome", "Mandate", "SpendingPolicy"]
+__all__ = ["X402BuyerClient", "PurchaseOutcome", "Mandate", "SpendingPolicy"]

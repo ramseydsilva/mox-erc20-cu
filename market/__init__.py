@@ -12,9 +12,8 @@ Public surface (import these from ``x402``):
 * **wire types** — ``PaymentRequirements`` (the seller's quote), ``PaymentPayload``
   (the buyer's signed authorization), ``SettlementReceipt``, and the base64-JSON
   header codec.
-* **signing / recovery** — ``sign_authorization`` (buyer), ``recover_signer`` and
-  ``verify_authorization`` (seller-side, off-chain), plus ``Authorization`` /
-  ``new_nonce``.
+* **signing / recovery** — ``sign_authorization`` (buyer), ``recover_signer``,
+  plus ``Authorization`` / ``new_nonce``.
 * **chain** — the ``ChainClient`` protocol, ``Web3ChainClient`` (anvil) and
   ``FakeChainClient`` (tests).
 * **settlement** — ``Facilitator`` (submit on-chain + pay gas).
@@ -54,7 +53,6 @@ from market.types import (
     encode_payment_header,
     encode_receipt_header,
 )
-from market.verify import verify_authorization
 
 __all__ = [
     # wire types
@@ -72,7 +70,6 @@ __all__ = [
     "new_nonce",
     "sign_authorization",
     "recover_signer",
-    "verify_authorization",
     # chain
     "ChainClient",
     "Web3ChainClient",

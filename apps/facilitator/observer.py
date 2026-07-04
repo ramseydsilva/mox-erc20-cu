@@ -71,8 +71,8 @@ async function loadDirectory() {
     const el = document.getElementById('services');
     if (!services.length) { el.innerHTML = '<span class="empty">no services</span>'; return; }
     el.innerHTML = services.map(s => {
-      const price = s.kind === 'flat' && s.price_snek != null
-        ? `<span class="price">${s.price_snek} SNEK</span>`
+      const price = s.kind === 'flat' && s.price_usd != null
+        ? `<span class="price">$${s.price_usd}</span>`
         : '<span class="meta">price varies</span>';
       return `<div class="svc">
         <div class="name">${s.name} ${price}</div>
