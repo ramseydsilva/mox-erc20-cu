@@ -27,14 +27,27 @@ from x402 import (
 _TIMEOUT = 15
 
 
-def build_facilitator_app(*, chain, facilitator_wallet: str, sellers: dict[str, str]) -> FastAPI:
-    """``sellers`` maps a seller_id to that seller service's base URL."""
+def build_facilitator_app(
+    *, chain, facilitator_wallet: str, sellers: dict[str, str], token: str
+) -> FastAPI:
+    """``sellers`` maps a seller_id to that seller service's base URL. ``token``
+    is the settlement token address (for the read-only balance endpoint)."""
     app = FastAPI(title="Facilitator")
     # The facilitator is the on-chain settler: it submits and pays the gas.
     settler = Facilitator(chain, submitter=facilitator_wallet)
 
     def _seller(seller_id: str) -> str | None:
         return sellers.get(seller_id)
+
+    @app.get("/balance/{address}")
+    def balance(address: str):
+        # Read-only: the facilitator has chain access, so it can report a
+        # party's balance without that party needing a node.
+        return {
+            "address": address,
+            "snek": chain.balance_of(token, address) / 10**18,
+            "eth": chain.native_balance(address),
+        }
 
     @app.get("/directory")
     def directory():

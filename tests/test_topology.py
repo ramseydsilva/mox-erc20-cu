@@ -66,7 +66,7 @@ def topology():
 
     fac_app = build_facilitator_app(
         chain=chain, facilitator_wallet=facilitator_wallet,
-        sellers={"gilded-fork": f"http://127.0.0.1:{seller_port}"},
+        sellers={"gilded-fork": f"http://127.0.0.1:{seller_port}"}, token=token,
     )
     fac_port = _free_port()
     fac_srv = _serve(fac_app, fac_port)
@@ -108,6 +108,43 @@ def test_buy_restaurant_settles_dynamic_price(topology):
     assert outcome.paid_amount == 31 * ONE
     assert outcome.resource["confirmation"].startswith("R-")
     assert t["chain"].balance_of(t["token"], t["buyer"]) == 69 * ONE  # 100 - 31
+
+
+def test_autonomous_buyer_books_through_the_topology(topology):
+    """A scripted Claude drives the autonomous buyer end-to-end across the real
+    three-party topology: discover -> quote -> buy the restaurant."""
+    from types import SimpleNamespace
+
+    from apps.buyer.autonomous import run_goal
+
+    t = topology
+    resv = {"date": "2026-07-03", "time": "19:00", "party": 2}
+
+    def tool(name, inp, tid):
+        return SimpleNamespace(type="tool_use", name=name, input=inp, id=tid)
+
+    def resp(content):
+        return SimpleNamespace(content=content, stop_reason="tool_use")
+
+    script = [
+        resp([SimpleNamespace(type="text", text="Let me see what's on offer."),
+              tool("discover", {}, "a")]),
+        resp([tool("quote", {"buy_url": "/buy/gilded-fork/reserve", "params": resv}, "b")]),
+        resp([SimpleNamespace(type="text", text="31 SNEK, within budget — booking."),
+              tool("buy", {"buy_url": "/buy/gilded-fork/reserve", "params": resv}, "c")]),
+        resp([tool("done", {"summary": "Booked a table for 2 for 31 SNEK."}, "d")]),
+    ]
+
+    class FakeLLM:
+        def __init__(self):
+            self.messages = SimpleNamespace(create=lambda **k: script.pop(0))
+
+    result = run_goal(goal="Book a table for 2 this Friday ~7pm if <= 40 SNEK.",
+                      buyer=t["client"], budget_snek=40, llm=FakeLLM(),
+                      log=lambda *a: None)
+
+    assert result["status"] == "completed"
+    assert t["chain"].balance_of(t["token"], t["buyer"]) == 69 * ONE  # 100 - 31 booked
 
 
 def test_bad_signature_is_rejected_by_seller(topology):
