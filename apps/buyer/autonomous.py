@@ -18,11 +18,11 @@ from market import PaymentDeclined
 MODEL = "claude-opus-4-8"
 
 SYSTEM_PROMPT = """\
-You are an autonomous buyer agent with your own crypto wallet, funded with SNEK \
-tokens. You accomplish your owner's goal by purchasing services from a \
-marketplace and paying for them yourself with signed authorizations — a \
-facilitator settles each payment on-chain and pays the gas, so you never need \
-gas and never send a transaction.
+You are an autonomous buyer agent with your own crypto wallet, funded with USDC \
+(a US-dollar stablecoin). You accomplish your owner's goal by purchasing services \
+from a marketplace and paying for them yourself with signed authorizations — a \
+facilitator settles each payment on-chain and pays the gas, so you never need gas \
+and never send a transaction. All prices are in US dollars (USDC).
 
 How to operate:
 - You are autonomous. Your owner is not watching and cannot answer questions — \
@@ -43,7 +43,7 @@ TOOLS = [
         "description": (
             "List the services on offer across the marketplace. Each entry has a "
             "`buy_url`, seller, name, `kind` (\"flat\" or \"parameterized\"), and "
-            "either a `price_snek` (flat) or `pricing` rules (parameterized). "
+            "either a `price_usd` (flat) or `pricing` rules (parameterized). "
             "Call this first."
         ),
         "input_schema": {"type": "object", "properties": {}, "required": []},
@@ -51,7 +51,7 @@ TOOLS = [
     {
         "name": "quote",
         "description": (
-            "Get the exact price (in SNEK) for a service without buying. Pass the "
+            "Get the exact price (in USD) for a service without buying. Pass the "
             "`buy_url` from discover and, for parameterized services, the `params` "
             "(e.g. restaurant: date YYYY-MM-DD, time HH:MM, party N)."
         ),
@@ -99,8 +99,8 @@ TOOLS = [
 def run_goal(
     *,
     goal: str,
-    buyer,  # apps.buyer.BuyerClient
-    budget_snek: Optional[float] = None,
+    buyer,  # apps.buyer.X402BuyerClient
+    budget_usd: Optional[float] = None,
     log: Callable[[str, str], object] = lambda *_: None,
     llm=None,  # anthropic client (injectable for tests)
     max_rounds: int = 8,
@@ -111,15 +111,17 @@ def run_goal(
 
         llm = anthropic.Anthropic()
 
-    bal = buyer.balance()
-    budget = f"{budget_snek:g} SNEK" if budget_snek is not None else "your full balance"
+    bal = buyer.balance()  # may be {} — balance is optional in the new topology
+    budget = f"${budget_usd:g}" if budget_usd is not None else "your available balance"
     log("agent", f"goal received — {goal} (budget: {budget})")
+    balance_line = (f"Your wallet balance: ${bal['usdc']:g} USDC.\n"
+                    if bal.get("usdc") is not None else "")
     messages = [{
         "role": "user",
         "content": (
             f"Your goal: {goal}\n"
-            f"Your wallet balance: {bal.get('snek')} SNEK.\n"
-            f"Your budget for this goal: {budget}."
+            f"{balance_line}"
+            f"Your budget for this goal: {budget} (USDC)."
         ),
     }]
 
@@ -185,7 +187,7 @@ def _dispatch(name, inp, buyer, log):
             return {"status": "failed", "reason": str(exc)}, None
         return {
             "status": "settled",
-            "paid_snek": outcome.paid_amount / 10**18,
+            "paid_usd": outcome.paid_usd,
             "resource": outcome.resource,
         }, None
     if name == "done":

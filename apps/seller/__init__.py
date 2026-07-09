@@ -1,10 +1,11 @@
-"""Seller service — a standalone x402 seller.
+"""Seller service — a standalone x402 resource server.
 
-Hosts one or more services, prices requests, **verifies** the buyer's signed
-authorization off-chain (no chain access), and fulfils after the facilitator has
-settled. It never submits transactions or holds gas.
+Hosts one or more services (from ``market.catalog``), prices each request (flat
+or dynamic), and gates it behind the official x402 middleware. It never verifies
+signatures or settles — that's delegated to the facilitator client. See
+``apps.seller.x402_app.build_x402_seller_app``.
 """
 
-from apps.seller.app import build_seller_app
+from apps.seller.x402_app import build_x402_seller_app
 
-__all__ = ["build_seller_app"]
+__all__ = ["build_x402_seller_app"]

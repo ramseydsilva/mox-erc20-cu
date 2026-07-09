@@ -1,67 +1,50 @@
-"""Phase 3: exercise the launcher's wiring (apps.demo.build_topology) against a
-FakeChainClient — proving one command brings up seller + facilitator, a funded
-buyer transacts through the relay, and the facilitator's event feed records each
-step for the observer UI. No anvil, no API key."""
+"""Exercise the launcher wiring (apps.demo.build_topology + run_demo_purchase)
+against a FakeFacilitatorClient — one call brings up the seller + gateway, an SDK
+buyer discovers and pays the seller directly, and the observer feed is populated.
+No network, no API key."""
 
 from eth_account import Account
 
-from apps.demo import build_topology
-from market import FakeChainClient, insight_service
-from market.restaurant import restaurant_service
+from apps.demo import build_topology, run_demo_purchase
+from apps.testing import FakeFacilitatorClient
+from market.catalog import insight_service
+from market.reservations import restaurant_service
 
-ONE = 10**18
-CHAIN_ID = 31337
+NET = "eip155:84532"
 
 
 def _topology():
-    token = Account.create().address
-    buyer = Account.create()
-    seller_wallet = Account.create().address
-    facilitator_wallet = Account.create().address
-    chain = FakeChainClient(chain_id=CHAIN_ID, token=token)
-    chain.credit(buyer.address, 100 * ONE)
+    fac = FakeFacilitatorClient(NET)
     topo = build_topology(
-        chain=chain, token=token, seller_wallet=seller_wallet,
-        facilitator_wallet=facilitator_wallet, buyer_account=buyer,
-        eip712_name="snek_token",
+        seller_wallet=Account.create().address, buyer_account=Account.create(),
         services=[insight_service(), restaurant_service()],
+        facilitator=fac, network=NET,
     )
-    return topo, buyer.address, seller_wallet
+    return topo, fac
 
 
-def test_launcher_brings_up_a_working_topology():
-    topo, buyer_addr, seller_wallet = _topology()
+def test_launcher_brings_up_a_working_marketplace():
+    topo, fac = _topology()
     try:
-        # discovery works through the facilitator directory
         resources = {s["resource"] for s in topo.buyer.discover()}
         assert {"/insight", "/reserve"} <= resources
-
-        # a purchase settles on-chain
-        outcome = topo.buyer.buy("/buy/gilded-fork/reserve",
-                                 {"date": "2026-07-03", "time": "19:00", "party": 2})
-        assert outcome.paid_amount == 31 * ONE
-        assert topo.chain.balance_of(topo.token, buyer_addr) == 69 * ONE
-        assert topo.chain.balance_of(topo.token, seller_wallet) == 31 * ONE
+        # the scripted purchase (no API key) books the restaurant for $31
+        result = run_demo_purchase(topo, log=topo.log)
+        assert result["status"] == "completed"
+        assert len(fac.settled) == 1
     finally:
         topo.stop()
 
 
-def test_facilitator_records_events_for_the_observer():
+def test_observer_page_and_feed_served():
     import requests
 
-    topo, _, _ = _topology()
+    topo, _ = _topology()
     try:
-        topo.buyer.buy("/buy/gilded-fork/insight")
-        events = requests.get(f"{topo.facilitator_url}/events").json()["events"]
-        actors = {e["actor"] for e in events}
-        texts = " ".join(e["text"] for e in events)
-        assert actors == {"buyer", "seller", "facilitator"}
-        assert "verified the signature" in texts
-        assert "settled on-chain" in texts
-        assert "fulfilled" in texts
-
-        # the observer page is served and self-contained
-        page = requests.get(f"{topo.facilitator_url}/").text
+        topo.log("agent", "hello observer")
+        events = requests.get(f"{topo.gateway_url}/events").json()["events"]
+        assert any(e["text"] == "hello observer" for e in events)
+        page = requests.get(f"{topo.gateway_url}/").text
         assert "Facilitator Observer" in page and "/events" in page
     finally:
         topo.stop()

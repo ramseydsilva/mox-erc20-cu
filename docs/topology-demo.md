@@ -1,127 +1,120 @@
-# The three-party topology demo
+# The marketplace demo (on real x402 rails)
 
-This is the "watch it happen" demo of ai-wallet as it would work in the real
-world: three independent parties — a **buyer agent**, a **facilitator** (us), and
-a **seller service** — transacting over HTTP with the x402 / EIP-3009 protocol,
-settling in SNEK on a local chain.
+This is the "watch it happen" demo of ai-wallet: an autonomous **buyer agent**, a
+**seller** service, and our **facilitator gateway**, transacting over the real
+[x402](https://x402.org) protocol and settling in **USDC**.
 
-It is the culmination of the topology refactor (Phases 0–3). Earlier the whole
-demo ran in one process; now each party is a separate service that only knows the
-others through HTTP, which is what makes the trust model real.
+> This replaced the earlier hand-rolled demo. We now use the official `x402` SDK
+> and a real facilitator; see [x402-migration.md](x402-migration.md) for the why
+> and how. Settlement is real x402/EIP-3009 — we no longer implement it ourselves.
 
-## The three parties
+## The parties
 
 ```
-   ┌──────────────┐        HTTP + x402         ┌──────────────────┐        HTTP        ┌──────────────┐
-   │  Buyer agent │  ───────────────────────▶  │   Facilitator    │  ──────────────▶   │    Seller    │
-   │  (Claude)    │  ◀───────────────────────  │      (us)        │  ◀──────────────   │  service     │
-   └──────────────┘                            └──────────────────┘                    └──────────────┘
-    holds the wallet,                           directory + relay,                       sets prices,
-    signs authorizations,                       settles ON-CHAIN and                     verifies the
-    never touches the chain                     PAYS THE GAS                             signature, fulfils
+   ┌──────────────┐     x402 (pay direct)     ┌──────────────┐   verify+settle   ┌───────────────┐
+   │  Buyer agent │  ──────────────────────▶  │    Seller     │  ─────────────▶   │  Facilitator   │
+   │  (Claude)    │  ◀──────────────────────  │  (x402 server)│  ◀─────────────   │  (x402.org/CDP)│
+   └──────┬───────┘                           └──────────────┘                    └───────────────┘
+          │ discover / stream activity
+          ▼
+   ┌──────────────┐
+   │  Our gateway │  directory + live observer (NOT in the funds path)
+   └──────────────┘
 ```
 
-- **Buyer** (`apps/buyer`, `apps/buyer/autonomous.py`) — holds a wallet funded
-  with SNEK. It discovers services from the facilitator directory, prices them,
-  and **signs** an EIP-3009 authorization to pay. It never broadcasts a
-  transaction and never needs gas. The autonomous variant lets Claude drive the
-  whole loop against a goal + budget.
-- **Facilitator** (`apps/facilitator`) — **us**, the thin middleman. It
-  aggregates a directory across sellers, relays the x402 handshake, has the
-  seller verify each signature, then **submits the signed authorization on-chain
-  and pays the gas** (this is "Option A"). It never holds the buyer's key.
-- **Seller** (`apps/seller`) — sets prices (flat or parameterized, e.g. a
-  restaurant priced by date/time/party), **verifies the signature** off-chain as
-  its gate, and fulfils once the facilitator confirms settlement. It has no chain
-  client of its own.
+- **Buyer** (`apps/buyer`) — holds a wallet, discovers services from our gateway
+  directory, and pays the seller **directly** with the official x402 client
+  (`X402BuyerClient`): it auto-signs an EIP-3009 authorization and retries. A
+  USD spending **mandate** (`apps/buyer/mandate.py`) is checked *before* signing.
+  The autonomous variant lets Claude drive discover → price → decide → buy.
+- **Seller** (`apps/seller`) — a real x402 resource server (`PaymentMiddlewareASGI`).
+  It prices each request (flat or dynamic), and **delegates verify + settle to a
+  facilitator**. It never holds keys or gas.
+- **Facilitator (real)** — `x402.org` on testnet (free, no keys) or Coinbase's CDP
+  facilitator on mainnet. It verifies the signature and settles the USDC transfer
+  on-chain, paying the gas.
+- **Our facilitator gateway** (`apps/facilitator`) — **us**, the thin middleman:
+  a `/directory` aggregating sellers and a live **observer** dashboard. We are
+  deliberately *not* in the payment path (the x402 client won't let a middleman
+  intercept a payment — an anti-MITM protection), and we never touch funds.
 
-Why split them? Because it makes the security boundaries honest: the buyer alone
-can sign, the seller alone decides what it will accept, and the facilitator can
-move money on-chain but can never forge a payment — every settlement carries a
-signature only the buyer could have produced.
+## Why the buyer pays the seller directly
 
-## The x402 handshake, end to end
+Canonical x402 has the client pay the resource server it's talking to; the
+client refuses to pay a resource whose URL differs from the one it requested. So
+a transparent payment relay isn't possible — nor wanted. Our value is discovery
+(one directory across sellers) and observability (a live feed of the exchange),
+not being a toll booth. Settlement stays strictly between buyer, seller, and the
+real facilitator.
 
-For `GET /buy/{seller}/{resource}` on the facilitator:
+## The x402 handshake
 
-1. **Quote** — facilitator asks the seller to price the resource; with no payment
-   attached it returns `402 Payment Required` + the `PaymentRequirements`.
-2. **Sign** — the buyer builds an EIP-3009 `Authorization` for exactly that deal
-   and signs it (EIP-712), sending it back in an `X-PAYMENT` header.
-3. **Verify** — the facilitator relays the payment to the seller's `/verify`; the
-   seller recovers the signer and checks it matches the payer, amount, recipient,
-   and time window.
-4. **Settle** — the facilitator submits `transferWithAuthorization` on-chain and
-   pays the gas. The token contract enforces the signature, nonce (replay guard),
-   and validity window authoritatively.
-5. **Fulfil** — the seller delivers the goods; the facilitator returns them to the
-   buyer with an `X-PAYMENT-RESPONSE` receipt header.
+1. **Discover** — the buyer GETs our `/directory`; each service carries an
+   absolute `buy_url` pointing straight at the seller.
+2. **402** — the buyer GETs the seller resource; the middleware returns
+   `402 Payment Required` with the quote in the `payment-required` header
+   (price in atomic USDC, plus `payTo`, `asset`, `network`, EIP-712 domain).
+3. **Mandate + sign** — the buyer checks its mandate against the quote, then the
+   x402 client signs an EIP-3009 authorization and retries with an `X-PAYMENT` header.
+4. **Verify + settle** — the seller asks its facilitator to verify the signature
+   and settle the USDC transfer on-chain (the facilitator pays gas).
+5. **Fulfil** — the seller returns the goods with a `payment-response` receipt.
 
 ## Running it — one command
 
 ```bash
+# offline (default): fake facilitator, no chain, no network, no funded wallet
 uv run python -m apps.demo
+
+# live: settle real testnet USDC on Base Sepolia via x402.org
+MODE=live BUYER_KEY=0x<key-holding-base-sepolia-USDC> uv run python -m apps.demo
 ```
 
-This starts anvil (if not already running), deploys SNEK, funds a fresh buyer
-with 100 SNEK, brings up the seller and facilitator on their own threads, then
-runs one narrated purchase and leaves the services up.
-
-- **No API key** → it runs a fixed scripted booking (a Friday dinner for two at
-  The Gilded Fork, 31 SNEK) so the demo always works offline.
-- **`ANTHROPIC_API_KEY` set** (or `GOAL="..."`) → the buyer runs **autonomously**:
-  Claude discovers, prices, and books within its budget.
+It starts the seller + our gateway, points a buyer at the gateway, runs one
+purchase, and leaves the services up. With no API key it runs a fixed scripted
+booking (a Friday dinner for two — **$31**); with `ANTHROPIC_API_KEY`/`GOAL` set
+the buyer runs autonomously.
 
 ### The observer dashboard
 
-Open the facilitator URL printed at startup (e.g. `http://127.0.0.1:PORT/`). It's
-a self-contained page (`apps/facilitator/observer.py`) that shows the marketplace
-directory and a **live feed of every relay step** — buyer presents a signature,
-seller verifies, facilitator settles + pays gas, seller fulfils — colour-coded by
-which party acted. The facilitator records these in an in-memory feed exposed at
-`GET /events`; the page polls it once a second.
+Open the gateway URL printed at startup (e.g. `http://127.0.0.1:PORT/`). It shows
+the marketplace directory and a **live feed** of the exchange — the buyer streams
+each step (signs → settled → delivered) to the gateway's `/events`, colour-coded
+by party. (Because we're not in the funds path, the observer is fed by the buyer
+rather than by intercepting the payment.)
 
-### Driving more purchases
+### For a live run: get testnet USDC
 
-While the services are up, point another buyer at the facilitator:
-
-```bash
-FACILITATOR_URL=http://127.0.0.1:PORT GOAL="Book a table for 4 next Friday under 60 SNEK" \
-  uv run python -m apps.buyer
-```
+Fund your `BUYER_KEY` address with a little **Base Sepolia USDC** from Circle's
+faucet. The buyer needs only USDC — the facilitator pays the gas.
 
 ## Running the parties separately
 
-Each party has its own entrypoint, so you can run them on different hosts:
-
 ```bash
-# seller (needs only its receiving address — it never signs or settles)
-SELLER_NAME="The Gilded Fork" SELLER_WALLET=0x... TOKEN_ADDRESS=0x... python -m apps.seller
+# seller (offline or MODE=live) — needs only its receiving address
+SELLER_WALLET=0x... python -m apps.seller
 
-# facilitator
-FACILITATOR_KEY=0x... TOKEN_ADDRESS=0x... SELLERS="gilded-fork=http://seller:8100" \
-  python -m apps.facilitator
+# gateway (discovery + observer)
+SELLERS="gilded-fork=http://seller-host:8100" python -m apps.facilitator
 
 # buyer
-FACILITATOR_URL=http://facilitator:8090 GOAL="..." python -m apps.buyer
+FACILITATOR_URL=http://gateway-host:8090 GOAL="Book a table for 4 under $60" \
+  BUDGET_USD=60 BUYER_KEY=0x... python -m apps.buyer
 ```
 
-## How this maps to production
+## Production notes
 
-- **Chain** — the local anvil + SNEK stands in for a real network + USDC (#9).
-  The facilitator's settlement path is the only piece that touches the chain.
-- **Custody** — the demo buyer holds an in-memory keypair. Real agents need
-  managed custody (KMS/HSM) and enforced spending mandates before signing (#12).
-- **Discovery** — the facilitator directory is a stand-in for a real service
-  registry; the x402 402-quote handshake is unchanged from the spec.
+- **Mainnet:** point the seller at Coinbase's CDP facilitator
+  (`api.cdp.coinbase.com/...`, needs CDP API keys) and use `eip155:8453` (Base
+  mainnet) with real USDC.
+- **Custody:** the buyer uses an `eth_account` local key via `EthAccountSigner`.
+  Real deployments want managed custody (KMS/HSM) — orthogonal to this migration.
 
-## What's tested
+## What's tested (offline, no network)
 
-- `tests/test_topology.py` — the three parties as real HTTP servers: directory,
-  flat + dynamic-price purchases, autonomous-buyer booking, bad-signature
-  rejection.
-- `tests/test_demo_launcher.py` — `build_topology` brings up a working topology
-  against a FakeChainClient; the facilitator records buyer/seller/facilitator
-  events and serves the observer page.
-- `tests/test_buyer_autonomous.py` — the Claude buyer loop offline with a scripted
-  client.
+- `tests/test_topology.py` — the full stack: directory, flat + dynamic-price
+  purchase, mandate denial, autonomous booking, and the observer feed.
+- `tests/test_seller_x402.py` — the seller as a real resource server.
+- `tests/test_buyer_x402.py` — the buyer client + mandate.
+- `tests/test_demo_launcher.py` — the one-command launcher wiring.
+- `tests/test_x402_sdk.py` — the raw SDK handshake against the fake facilitator.

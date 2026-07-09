@@ -124,7 +124,29 @@ calls so tests/observer can assert on them.
   - Additive: the legacy `BuyerClient` + the shared autonomous loop (still coupled
     to the old wei outcome) are untouched; the loop flips onto `X402BuyerClient`
     in Phase D when the old vertical is deleted.
-- **Phase D:** gateway (transparent relay) + observer + demo (offline + live) +
-  flip the topology/autonomous loop onto the new stack. The doomed `market/`
-  primitives (`eip3009`, `verify`, `facilitator`, `types`, `buyer_agent`, most of
-  `chain`, plus the legacy seller and buyer client) are deleted then.
+- **Phase D (done):** gateway + demo + the flip, plus deletions.
+  - **A transparent payment relay proved infeasible — and that's correct.** The
+    official x402 client refuses to pay a resource whose URL it didn't request
+    (an anti-MITM protection), so a middleman can't sit in the payment path. We
+    took the pre-approved fallback: **the buyer pays the seller directly**
+    (canonical x402), and our facilitator becomes a pure **discovery + observer**
+    gateway — which fits "a thin middleman that never touches funds" even better.
+  - `apps/facilitator/app.py::build_gateway_app` — `/directory` (absolute
+    seller `buy_url`s), `GET/POST /events` (the buyer streams its activity to the
+    live feed), `/` observer. No chain client, no keys.
+  - `apps/demo.py` — rewritten: `build_topology` (facilitator-agnostic) +
+    `MODE=offline` (fake facilitator, no network — default) / `MODE=live`
+    (Base Sepolia via x402.org, `BUYER_KEY` holds testnet USDC).
+  - Autonomous loop flipped to USD + the new `PurchaseOutcome`; `X402BuyerClient`
+    narrates each purchase to the observer.
+  - Tests rewritten onto the new stack: `test_topology.py` (directory, flat +
+    dynamic purchase, mandate denial, autonomous booking, observer feed),
+    `test_demo_launcher.py`, `test_buyer_autonomous.py`.
+  - **Deleted:** `apps/seller/app.py`, `apps/buyer/client.py`, `market/verify.py`,
+    `script/run_x402_demo.py`, `tests/test_verify.py`.
+- **Phase E (remaining):** migrate the web **console** (`web/`, `web/agents.py`)
+  off the old primitives onto the new stack. The console still uses the legacy
+  in-process seller + `Web3ChainClient` + `BuyerAgent` + old `SpendingPolicy`, so
+  the remaining `market/` primitives (`eip3009`, `chain`, `types`, `facilitator`,
+  `buyer_agent`, `seller_agent`, old `restaurant`) are kept alive **only** for it.
+  Migrating the console lets us delete them and realize the full ~700-line removal.
