@@ -91,7 +91,24 @@ calls so tests/observer can assert on them.
 ## Status
 - **Phase A (done):** SDK installed; collision resolved; `FakeFacilitatorClient`
   + one green offline E2E test (flat + dynamic) on the real SDK.
-- **Phase B/C/D:** seller (real resource server) → buyer + mandate → gateway +
-  observer + demo (offline + live). The doomed `market/` primitives
-  (`eip3009`, `verify`, `facilitator`, `types`, `buyer_agent`, most of `chain`)
-  are deleted as their callers migrate.
+- **Phase B (done):** seller is a real x402 resource server.
+  - New payment-agnostic domain modules: `market/catalog.py` (`Service`,
+    `insight_service`, USD pricing) and `market/reservations.py` (The Gilded Fork,
+    USD demand pricing + fulfilment — same formula, so a Friday dinner for two
+    still quotes **$31** → `31_000_000` atomic USDC).
+  - `apps/seller/x402_app.py::build_x402_seller_app` mounts each Service as a
+    payment-protected route via `PaymentMiddlewareASGI` (flat string price, or a
+    `DynamicPrice` callable reading query params), plus an unpaid `/services`
+    catalog for the directory and an optional `/` landing page.
+  - `apps/seller/facilitator_client.py::make_facilitator_client(mode)` →
+    `FakeFacilitatorClient` (offline) or `HTTPFacilitatorClient` (live, x402.org).
+  - `apps/seller/__main__.py` now runs the real seller (`MODE=offline|live`).
+  - Tests: `tests/test_seller_x402.py` (catalog, landing, flat + dynamic purchase,
+    fulfilment) — real SDK client + our real catalog + fake facilitator.
+  - **Additive by design:** the old seller (`apps/seller/app.py`, `market/seller_agent.py`,
+    `market/restaurant.py`) is untouched so the topology/demo/web suites stay green;
+    it's deleted once the buyer (C) and gateway (D) stop speaking the old contract.
+- **Phase C/D:** buyer + mandate → gateway + observer + demo (offline + live).
+  The doomed `market/` primitives (`eip3009`, `verify`, `facilitator`, `types`,
+  `buyer_agent`, most of `chain`, plus the legacy seller) are deleted as their
+  callers migrate.
