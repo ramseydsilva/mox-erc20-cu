@@ -108,7 +108,23 @@ calls so tests/observer can assert on them.
   - **Additive by design:** the old seller (`apps/seller/app.py`, `market/seller_agent.py`,
     `market/restaurant.py`) is untouched so the topology/demo/web suites stay green;
     it's deleted once the buyer (C) and gateway (D) stop speaking the old contract.
-- **Phase C/D:** buyer + mandate → gateway + observer + demo (offline + live).
-  The doomed `market/` primitives (`eip3009`, `verify`, `facilitator`, `types`,
-  `buyer_agent`, most of `chain`, plus the legacy seller) are deleted as their
-  callers migrate.
+- **Phase C (done):** buyer on the SDK + spending mandate.
+  - `apps/buyer/x402_client.py::X402BuyerClient` — holds a wallet, `discover()`s
+    from a directory (absolute `buy_url`s, so it works against a seller's
+    `/services` now and a gateway's `/directory` in Phase D), `quote()`s via an
+    unpaid 402 read, and `buy()`s via `x402_requests` (the SDK auto-signs +
+    retries). Returns `PurchaseOutcome(paid_usd, resource, tx_hash, network)`.
+  - `apps/buyer/mandate.py` — USD `SpendingPolicy` (max per payment, daily cap,
+    seller allowlist) + `Mandate`. Enforced **before signing**, SDK-agnostically:
+    `buy()` quotes → `mandate.check()` → denies (`PaymentDeclined`) or pays →
+    `record()`. This is the governance x402 itself doesn't provide.
+  - Tests: `tests/test_buyer_x402.py` — discover / quote / flat + dynamic buy, and
+    mandate denial (per-payment, daily cap, allowlist) against the real seller +
+    fake facilitator.
+  - Additive: the legacy `BuyerClient` + the shared autonomous loop (still coupled
+    to the old wei outcome) are untouched; the loop flips onto `X402BuyerClient`
+    in Phase D when the old vertical is deleted.
+- **Phase D:** gateway (transparent relay) + observer + demo (offline + live) +
+  flip the topology/autonomous loop onto the new stack. The doomed `market/`
+  primitives (`eip3009`, `verify`, `facilitator`, `types`, `buyer_agent`, most of
+  `chain`, plus the legacy seller and buyer client) are deleted then.
