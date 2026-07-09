@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 
 import requests
 
-from x402 import BuyerAgent, PurchaseOutcome
+from market import BuyerAgent, PurchaseOutcome
 
 _TIMEOUT = 20
 ONE = 10**18

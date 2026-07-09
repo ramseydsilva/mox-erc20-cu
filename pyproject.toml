@@ -13,6 +13,7 @@ dependencies = [
     "uvicorn>=0.49.0",
     "vyper==0.4.1",
     "web3>=7.16.0",
+    "x402[evm,fastapi,requests]>=2.14.0",
 ]
 
 [tool.moccasin.project]

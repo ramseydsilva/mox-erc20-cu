@@ -6,7 +6,7 @@ import time
 
 from eth_account import Account
 
-from x402 import (
+from market import (
     SCHEME,
     Authorization,
     PaymentPayload,

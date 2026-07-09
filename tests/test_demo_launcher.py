@@ -6,8 +6,8 @@ step for the observer UI. No anvil, no API key."""
 from eth_account import Account
 
 from apps.demo import build_topology
-from x402 import FakeChainClient, insight_service
-from x402.restaurant import restaurant_service
+from market import FakeChainClient, insight_service
+from market.restaurant import restaurant_service
 
 ONE = 10**18
 CHAIN_ID = 31337

@@ -21,8 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
-from x402.facilitator import Facilitator
-from x402.types import (
+from market.facilitator import Facilitator
+from market.types import (
     SCHEME,
     PaymentRequirements,
     decode_payment_header,

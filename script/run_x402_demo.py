@@ -31,9 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import requests
 from eth_account import Account
 
-from x402.buyer_agent import BuyerAgent, PaymentDeclined
-from x402.chain import Web3ChainClient
-from x402.seller_agent import RESOURCE_PATH, SellerConfig, SellerServer
+from market.buyer_agent import BuyerAgent, PaymentDeclined
+from market.chain import Web3ChainClient
+from market.seller_agent import RESOURCE_PATH, SellerConfig, SellerServer
 
 RPC_URL = "http://127.0.0.1:8545"
 INITIAL_SUPPLY = 1000 * 10**18

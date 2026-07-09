@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 
-from x402.types import PaymentRequirements
+from market.types import PaymentRequirements
 
 ONE = 10**18
 

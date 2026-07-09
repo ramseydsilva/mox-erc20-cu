@@ -17,7 +17,7 @@ import os
 import uvicorn
 
 from apps.facilitator import build_facilitator_app
-from x402 import Web3ChainClient
+from market import Web3ChainClient
 
 
 def _parse_sellers(raw: str) -> dict[str, str]:

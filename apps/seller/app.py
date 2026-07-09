@@ -17,7 +17,7 @@ from __future__ import annotations
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from x402 import (
+from market import (
     PaymentPayload,
     PaymentRequirements,
     SellerConfig,

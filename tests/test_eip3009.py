@@ -12,7 +12,7 @@ from eth_account import Account
 
 from contracts import snek_token
 from script.deploy import INITIAL_SUPPLY
-from x402.eip3009 import (
+from market.eip3009 import (
     RECEIVE_TYPE,
     Authorization,
     new_nonce,

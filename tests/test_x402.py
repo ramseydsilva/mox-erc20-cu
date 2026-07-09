@@ -11,9 +11,9 @@ import time
 
 import pytest
 
-from x402.chain import FakeChainClient
-from x402.facilitator import Facilitator
-from x402.types import (
+from market.chain import FakeChainClient
+from market.facilitator import Facilitator
+from market.types import (
     SCHEME,
     PaymentPayload,
     PaymentRequirements,

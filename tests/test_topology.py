@@ -18,8 +18,8 @@ from eth_account import Account
 from apps.buyer import BuyerClient
 from apps.facilitator import build_facilitator_app
 from apps.seller import build_seller_app
-from x402 import FakeChainClient, insight_service
-from x402.restaurant import restaurant_service
+from market import FakeChainClient, insight_service
+from market.restaurant import restaurant_service
 
 ONE = 10**18
 CHAIN_ID = 31337
@@ -156,7 +156,7 @@ def test_bad_signature_is_rejected_by_seller(topology):
     imposter = Account.create()
     client._buyer._account = imposter  # signs as imposter, but payer stays buyer addr
 
-    from x402 import PaymentDeclined
+    from market import PaymentDeclined
     with pytest.raises(PaymentDeclined):
         client.buy("/buy/gilded-fork/insight")
     # nothing settled

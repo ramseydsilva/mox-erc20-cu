@@ -31,10 +31,10 @@ from pydantic import BaseModel
 from urllib.parse import urlencode
 
 from web.agents import ONE, AgentRegistry, SpendingPolicy
-from x402 import restaurant
-from x402.buyer_agent import BuyerAgent, PaymentDeclined
-from x402.chain import Web3ChainClient
-from x402.seller_agent import (
+from market import restaurant
+from market.buyer_agent import BuyerAgent, PaymentDeclined
+from market.chain import Web3ChainClient
+from market.seller_agent import (
     RESOURCE_PATH,
     SellerConfig,
     SellerServer,

@@ -15,8 +15,8 @@ import os
 import uvicorn
 
 from apps.seller import build_seller_app
-from x402 import insight_service
-from x402.restaurant import restaurant_service
+from market import insight_service
+from market.restaurant import restaurant_service
 
 
 def main():

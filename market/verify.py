@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import time
 
-from x402.eip3009 import Authorization, recover_signer
-from x402.types import PaymentPayload, PaymentRequirements
+from market.eip3009 import Authorization, recover_signer
+from market.types import PaymentPayload, PaymentRequirements
 
 
 def verify_authorization(
