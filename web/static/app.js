@@ -1,12 +1,11 @@
 "use strict";
 
-const ONE = 1e18;
 let appState = null; // /api/state
 let selectedId = null;
 
 const $ = (sel) => document.querySelector(sel);
-const snek = (wei) => `${(Number(wei) / ONE).toLocaleString(undefined, { maximumFractionDigits: 4 })}`;
-const short = (addr) => addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : "";
+const usd = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const short = (addr) => (addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : "");
 
 async function api(method, path, body) {
   const opts = { method, headers: { "Content-Type": "application/json" } };
@@ -22,18 +21,17 @@ function toast(msg, kind = "") {
   const t = $("#toast");
   t.textContent = msg;
   t.className = `toast ${kind}`;
-  // Cancel any pending hide so a rapid burst of toasts doesn't hide the newest early.
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
 }
 
-/* ---------- load global state ---------- */
+/* ---------- global state ---------- */
 async function loadState() {
   appState = await api("GET", "/api/state");
   $("#net-badges").innerHTML = `
+    <span class="badge">mode <b>${appState.mode}</b></span>
     <span class="badge">network <b>${appState.network}</b></span>
-    <span class="badge">chain <b>${appState.chain_id}</b></span>
-    <span class="badge">SNEK <b>${short(appState.token)}</b></span>`;
+    <span class="badge">${appState.asset_symbol} <b>${short(appState.seller)}</b></span>`;
 }
 
 /* ---------- agents list ---------- */
@@ -44,7 +42,6 @@ async function loadAgents() {
   for (const a of agents) {
     const li = document.createElement("li");
     if (a.id === selectedId) li.className = "active";
-    // Build with textContent — agent names are user input, so never innerHTML.
     const nameEl = document.createElement("div");
     nameEl.className = "a-name";
     nameEl.textContent = a.name;
@@ -85,31 +82,23 @@ function renderAgent(agent) {
   addrEl.textContent = agent.address;
   addrEl.onclick = () => { navigator.clipboard?.writeText(agent.address); toast("Address copied"); };
 
-  $("#d-snek").textContent = snek(agent.balances.snek);
-  $("#d-eth").textContent = snek(agent.balances.eth);
-  const gasless = Number(agent.balances.eth) === 0;
-  $("#gasless-pill").style.display = gasless ? "" : "none";
-
-  // policy fields
-  $("#p-max").value = agent.policy.max_per_payment / ONE;
-  $("#p-cap").value = agent.policy.daily_cap / ONE;
-  $("#p-validity").value = agent.policy.validity_seconds;
+  // mandate fields (USD)
+  $("#p-max").value = agent.policy.max_per_payment_usd ?? "";
+  $("#p-cap").value = agent.policy.daily_cap_usd ?? "";
   $("#p-allowlist").checked = agent.policy.allowed_sellers.length > 0;
 
-  // spend bar
-  const cap = agent.policy.daily_cap || 1;
-  const pct = Math.min(100, (agent.spent / cap) * 100);
+  // spend bar (spent vs daily cap)
+  const cap = agent.policy.daily_cap_usd || 0;
+  const pct = cap ? Math.min(100, (agent.spent_usd / cap) * 100) : 0;
   $("#spent-fill").style.width = `${pct}%`;
-  $("#spent-label").textContent = `Spent ${snek(agent.spent)} of ${snek(agent.policy.daily_cap)} SNEK daily cap`;
+  $("#spent-label").textContent = cap
+    ? `Spent ${usd(agent.spent_usd)} of ${usd(cap)} daily cap`
+    : `Spent ${usd(agent.spent_usd)} (no daily cap set)`;
 
   renderActivity(agent.activity);
-
   renderServices(agent.id);
 
-  // wire buttons to this agent
-  $("#fund-btn").onclick = () => fund(agent.id);
   $("#policy-btn").onclick = () => savePolicy(agent.id);
-  $("#replay-btn").onclick = () => replay(agent.id);
   $("#goal-btn").onclick = () => runGoal(agent.id);
 }
 
@@ -141,17 +130,14 @@ function renderServices(agentId) {
     const head = el("div", "service");
     const left = el("div");
     left.appendChild(el("strong", null, svc.name));
-    left.appendChild(el("p", "muted",
-      svc.kind === "restaurant"
-        ? "Reserve a table — price varies by date, time and party size."
-        : svc.description || svc.resource));
+    left.appendChild(el("p", "muted", svc.description || svc.resource));
     head.appendChild(left);
-    if (svc.kind !== "restaurant") {
-      head.appendChild(el("span", "price", `${svc.price_snek} SNEK`));
+    if (svc.kind !== "parameterized") {
+      head.appendChild(el("span", "price", usd(svc.price_usd)));
     }
     block.appendChild(head);
 
-    if (svc.kind === "restaurant") {
+    if (svc.kind === "parameterized") {
       const date = el("input"); date.type = "date"; date.value = nextFriday();
       const time = el("input"); time.type = "time"; time.value = "19:00";
       const party = el("input"); party.type = "number"; party.min = 1; party.max = 12; party.value = 2;
@@ -170,7 +156,7 @@ function renderServices(agentId) {
       quoteBtn.onclick = async () => {
         try {
           const q = await api("POST", "/api/quote", { resource: svc.resource, params: params() });
-          priceTag.textContent = `${q.price_snek} SNEK`;
+          priceTag.textContent = usd(q.price_usd);
         } catch (e) { priceTag.textContent = ""; toast(e.message, "err"); }
       };
       bookBtn.onclick = () => buyService(agentId, svc.resource, params(), bookBtn, "Have agent book");
@@ -189,7 +175,6 @@ function renderActivity(activity) {
   for (const ev of activity) {
     const li = document.createElement("li");
     const deny = /denied|rejected|exceed|not on|not yet|expired/i.test(ev.text);
-    // Build with textContent — event text/actor come from the backend; never innerHTML.
     const actorEl = document.createElement("span");
     actorEl.className = `actor actor-${ev.actor}`;
     actorEl.textContent = ev.actor;
@@ -203,20 +188,13 @@ function renderActivity(activity) {
 }
 
 /* ---------- actions ---------- */
-async function fund(id) {
-  const amount = parseFloat($("#fund-amount").value || "0");
-  const agent = await api("POST", `/api/agents/${id}/fund`, { amount });
-  renderAgent(agent);
-  toast(`Funded ${amount} SNEK`, "ok");
-}
-
 async function savePolicy(id) {
   const allowed = $("#p-allowlist").checked ? [appState.seller] : [];
+  const num = (v) => (v === "" ? null : parseFloat(v));
   const agent = await api("PUT", `/api/agents/${id}/policy`, {
-    max_per_payment: parseFloat($("#p-max").value || "0"),
-    daily_cap: parseFloat($("#p-cap").value || "0"),
+    max_per_payment_usd: num($("#p-max").value),
+    daily_cap_usd: num($("#p-cap").value),
     allowed_sellers: allowed,
-    validity_seconds: parseInt($("#p-validity").value || "600", 10),
   });
   renderAgent(agent);
   toast("Mandate saved", "ok");
@@ -230,7 +208,7 @@ async function buyService(id, resource, params, btn, label) {
     renderAgent(res.agent);
     if (res.status === "settled") {
       const conf = res.resource && res.resource.confirmation ? ` · ${res.resource.confirmation}` : "";
-      toast(`Settled ${snek(res.paid_amount)} SNEK${conf}`, "ok");
+      toast(`Settled ${usd(res.paid_usd)}${conf}`, "ok");
     } else if (res.status === "denied") {
       toast(`Refused by mandate: ${res.reason}`, "err");
     } else {
@@ -261,17 +239,6 @@ async function runGoal(id) {
   } finally {
     btn.disabled = false;
     btn.textContent = "Run agent autonomously";
-  }
-}
-
-async function replay(id) {
-  try {
-    const res = await api("POST", `/api/agents/${id}/replay`, {});
-    renderAgent(res.agent);
-    toast(res.status === "rejected" ? "Replay rejected on-chain" : "Replay accepted (!)",
-          res.status === "rejected" ? "ok" : "err");
-  } catch (err) {
-    toast(err.message, "err");
   }
 }
 

@@ -5,8 +5,8 @@ PurchaseOutcome."""
 
 from types import SimpleNamespace
 
+from apps.buyer import PaymentDeclined
 from apps.buyer.autonomous import run_goal
-from market import PaymentDeclined
 
 
 class FakeBuyer:

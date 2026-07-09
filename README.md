@@ -1,182 +1,113 @@
-# x402 Agent-to-Agent Payment Demo
+# ai-wallet — autonomous agent payments over x402
 
-A runnable demonstration of **two AI agents transacting over the
-[x402](https://www.coinbase.com/developer-platform/discover/launches/x402)
-protocol** — a buyer agent pays a seller agent for a resource, autonomously,
-settling in an ERC-20 token on-chain with no human in the loop.
+A runnable demonstration of an **AI agent paying for services autonomously** over
+the [x402](https://x402.org) protocol, settling in **USDC**. An agent discovers
+services from a marketplace, decides what to buy within a spending **mandate**,
+and pays with a signed authorization — no human in the loop, and the agent never
+needs gas.
 
-Settlement uses **EIP-3009 signed authorizations**, the same mechanism real x402
-uses with USDC: the **buyer holds zero ETH and never sends a transaction** — it
-*signs* an authorization off-chain, and the **seller submits it and pays the
-gas**. Everything else is real too: real HTTP `402 Payment Required`, real
-`X-PAYMENT` / `X-PAYMENT-RESPONSE` headers. The only differences from "real life"
-are the settlement asset (this repo's `SNEK` token instead of USDC) and the
-chain (local [anvil](https://book.getfoundry.sh/anvil/) instead of Base/Solana).
+This runs on the **official `x402` SDK** and a real facilitator: settlement is
+genuine x402/EIP-3009, on **Base Sepolia** in live mode (via the free
+`x402.org` facilitator) or fully **offline** with a fake facilitator for demos
+and tests.
 
-> **Origin.** This started life as the Cyfrin Updraft Vyper course's ERC-20
-> exercise (`snek_token.vy` + Moccasin tooling). It has been repurposed: the
-> token is now the settlement asset for the x402 demo, and the course's
-> fuzz-exercise scaffolding and planted bug have been removed.
+> **History.** This began as the Cyfrin Updraft Vyper ERC-20 exercise
+> (`snek_token.vy` + Moccasin), then became a from-scratch x402 demo, and was
+> then **migrated onto the official x402 SDK** — deleting our hand-rolled payment
+> primitives. See [`docs/x402-migration.md`](docs/x402-migration.md) for that
+> story. Docs named `x402-demo.md`, `web-ui.md`, `web-console.md` describe the
+> pre-migration design and are kept only for history.
 
-- [What it does](#what-it-does)
-- [The flow](#the-flow)
-- [Web console](#web-console)
-- [Prerequisites](#prerequisites)
-- [Quickstart](#quickstart)
-- [Tests](#tests)
-- [Project layout](#project-layout)
-- [How this maps to real x402](#how-this-maps-to-real-x402)
-- [Formatting](#formatting)
+## The parties
 
-## What it does
+- **Buyer** (`apps/buyer`) — holds a wallet; discovers services from the gateway,
+  and pays the seller **directly** via the official x402 client. A USD
+  **mandate** (max-per-payment, daily cap, seller allowlist) is checked *before*
+  it signs. The autonomous variant lets Claude drive discover → price → buy.
+- **Seller** (`apps/seller`) — a real x402 resource server; prices each request
+  (flat or dynamic) and delegates verify+settle to a facilitator. Holds no gas.
+- **Facilitator gateway** (`apps/facilitator`) — **us**: a marketplace `/directory`
+  across sellers and a live **observer** dashboard. Deliberately *not* in the
+  payment path (the x402 client won't let a middleman intercept a payment), and
+  never touches funds.
+- **Real facilitator** — `x402.org` (testnet, free) or Coinbase's CDP facilitator
+  (mainnet). Verifies the signature and settles the USDC transfer, paying gas.
 
-| Agent | Role | Wallet |
-|---|---|---|
-| **Buyer agent** | Wants the resource; **signs** to pay (0 ETH) | a fresh random key |
-| **Seller agent** | Sells `/insight`; **submits** the authorization, pays gas | anvil account[1] |
-| Deployer | Mints `SNEK`, funds the buyer with SNEK only | anvil account[0] |
-
-Running the demo prints a colour-coded transcript of the two agents
-negotiating, the settlement transaction hash, and balances moving from
-`buyer 100 / seller 0` to `buyer 90 / seller 10` SNEK — with the **buyer's ETH
-untouched throughout** — followed by a re-sent authorization rejected on-chain
-as a replay.
-
-## The flow
-
-```
-buyer ──GET /insight───────────────▶ seller
-      ◀── 402 Payment Required ──────        (body: x402 "accepts" + EIP-712 domain)
-   [buyer SIGNS an EIP-3009 authorization off-chain — no tx, no gas]
-buyer ──GET /insight + X-PAYMENT────▶ seller     (header: the signed authorization)
-                          [seller submits transferWithAuthorization, pays gas;
-                           the token contract verifies sig + nonce + time window]
-      ◀── 200 OK + X-PAYMENT-RESPONSE         (body: the resource + a receipt)
-```
-
-1. **Quote** — Buyer requests the resource; seller replies `402` with the x402
-   `accepts` requirements, including the EIP-712 domain to sign over.
-2. **Sign** — Buyer signs an EIP-3009 `TransferWithAuthorization` (amount, payee,
-   validity window, random nonce) with its key. No chain interaction, no gas.
-3. **Prove** — Buyer retries with the signed authorization in the `X-PAYMENT`
-   header.
-4. **Submit & settle** — The seller submits `transferWithAuthorization` on-chain
-   (paying gas); the **token contract** verifies the signature, rejects reused
-   nonces, and enforces the time window, then the resource is returned.
-
-Full write-up and code walkthrough: [`docs/x402-demo.md`](docs/x402-demo.md).
-
-## Web console
-
-There's also a browser UI built from the perspective of an operator who wants to
-**register an AI agent and authorize it to pay** — create the agent's wallet,
-fund it with SNEK (0 ETH — gasless), grant it a **spending mandate** (per-payment
-max, daily cap, seller allowlist), then watch it transact with the mandate
-enforced *before every signature*.
+## Quickstart — the demo
 
 ```bash
-uv run mox compile           # build the token artifact if needed
-uv run python -m web.app     # starts anvil + deploys SNEK + serves the console
-# open http://127.0.0.1:8000
-```
-
-Full product & interface guide: [`docs/web-ui.md`](docs/web-ui.md) · backend/API
-& deployment reference: [`docs/web-console.md`](docs/web-console.md) · docs index:
-[`docs/README.md`](docs/README.md).
-
-## Prerequisites
-
-- [uv](https://github.com/astral-sh/uv) — Python environment & dependencies.
-- [anvil](https://book.getfoundry.sh/anvil/) — local Ethereum chain
-  (`anvil --version` should print a version).
-- [moccasin](https://github.com/Cyfrin/moccasin) — used to compile the Vyper
-  token (`mox --version`). Installed into the project venv by `uv sync`.
-
-## Quickstart
-
-```bash
-# 1. install dependencies
 uv sync
 
-# 2. compile the SNEK token (the demo reads out/snek_token.json at runtime)
-uv run mox compile
+# offline (default): fake facilitator, no chain, no network, no funded wallet
+uv run python -m apps.demo
 
-# 3. start a local chain (leave running in its own terminal)
-anvil
-
-# 4. run the demo
-uv run python script/run_x402_demo.py
+# live: settle real testnet USDC on Base Sepolia via x402.org
+MODE=live BUYER_KEY=0x<key-holding-base-sepolia-USDC> uv run python -m apps.demo
 ```
 
-> `out/` is git-ignored, so step 2 is required on a fresh clone before the demo
-> can deploy the token.
+It starts the seller + gateway, runs one purchase (a scripted booking, or an
+autonomous Claude run with `ANTHROPIC_API_KEY`/`GOAL` set), and leaves the
+services up so you can open the **observer** at the gateway URL it prints. Full
+guide: [`docs/topology-demo.md`](docs/topology-demo.md).
+
+## The web console
+
+An operator UI to **register an AI agent and govern its spending**: create its
+wallet, grant a USD **mandate**, then watch it buy — every payment gated by the
+mandate before the agent signs.
+
+```bash
+uv run python -m web.app     # offline by default; then open http://127.0.0.1:8000
+```
 
 ## Tests
 
-The x402 logic is tested against an in-memory fake chain, so **these need no
-anvil node**:
-
-```bash
-uv run pytest tests/test_x402.py -q
-```
-
-The full suite (x402 + the SNEK token tests) is fast and green:
+Everything runs offline (no network, no API key, no funded wallet):
 
 ```bash
 uv run pytest -q
 ```
 
+- `tests/test_topology.py` — the full stack (directory, flat + dynamic purchase,
+  mandate denial, autonomous booking, observer feed).
+- `tests/test_seller_x402.py`, `test_buyer_x402.py` — the seller and buyer.
+- `tests/test_x402_sdk.py` — the raw SDK handshake against the fake facilitator.
+- `tests/test_web.py` — the console backend.
+- `tests/test_token.py` — the SNEK Vyper token (the repo's original ERC-20).
+
 ## Project layout
 
 ```
-contracts/
-  snek_token.vy        SNEK ERC-20 + EIP-3009 (transferWithAuthorization, …)
-x402/
-  types.py             PaymentRequirements / PaymentPayload / SettlementReceipt
-                       + the base64-JSON X-PAYMENT header codec
-  eip3009.py           EIP-712 signing of the authorization (buyer side)
-  chain.py             ChainClient protocol; Web3ChainClient (anvil) +
-                       FakeChainClient (tests)
-  facilitator.py       submits the authorization; surfaces on-chain rejections
-  seller_agent.py      http.server service exposing the 402-gated /insight
-  buyer_agent.py       the autonomous 402 → sign → retry client loop (no chain)
+apps/
+  buyer/       X402BuyerClient (SDK) + USD mandate + the autonomous Claude loop
+  seller/      build_x402_seller_app: real x402 resource server (PaymentMiddlewareASGI)
+  facilitator/ build_gateway_app: directory + observer (not in the funds path)
+  testing/     FakeFacilitatorClient (offline, no-chain settlement stub)
+  demo.py      one-command launcher (offline + live)
+market/
+  catalog.py       payment-agnostic Service + insight_service (USD)
+  reservations.py  The Gilded Fork — USD demand pricing + fulfilment
 web/
-  app.py               FastAPI backend + one-command bring-up; serves the console
-  agents.py            agent registry + spending mandate (the registration layer)
-  static/              the single-page console (index.html, app.js, styles.css)
-script/
-  deploy.py            Moccasin deploy script for the token
-  run_x402_demo.py     orchestrates deploy + fund + serve + buy; prints transcript
-tests/
-  test_token.py        SNEK token behaviour
-  test_eip3009.py      contract-level EIP-3009: sig, replay, expiry, payee (boa)
-  test_x402.py         agent layer: header codec + facilitator (no chain needed)
-  test_web.py          console backend: registration, mandate, settle, replay
+  app.py, agents.py, static/   the Agent Payments Console
+contracts/, script/deploy.py   the original SNEK Vyper ERC-20 (independent layer)
 docs/
-  README.md            docs index + "what we built and why" + rationale
-  web-ui.md            flagship product & interface guide (+ token/protocol)
-  x402-demo.md         detailed walkthrough + mapping to production x402
-  web-console.md       backend architecture, REST API, k8s deployment
+  topology-demo.md   how to run the demo + the architecture
+  x402-migration.md  the migration to the official SDK (what/why/how)
 ```
 
-## How this maps to real x402
+## How this maps to production
 
-| Aspect | This demo | Production x402 |
+| Aspect | This demo | Production |
 |---|---|---|
-| Settlement asset | `SNEK` (this repo's token) | USDC (typically) |
-| Chain | local anvil (chain id 31337) | Base, Solana, etc. |
-| Transport | real HTTP `402` + `X-PAYMENT` headers | same |
-| Payment proof | **signed EIP-3009 authorization** | same (`exact` scheme) |
-| Buyer needs gas | **no** | no |
-| Round-trips | **one** | one |
-| Replay protection | **on-chain nonce** in the token | same |
-| Facilitator | in-process; submits + pays gas | often a separate hosted service |
+| SDK | official `x402` | same |
+| Settlement asset | USDC (testnet) | USDC (mainnet) |
+| Chain | Base Sepolia (or offline fake) | Base mainnet, etc. |
+| Facilitator | `x402.org` (free testnet) | Coinbase CDP (needs API keys) |
+| Buyer needs gas | no | no |
+| Custody | `eth_account` local key | managed (KMS/HSM) |
 
-The remaining differences are environmental (token + chain) and architectural
-(production usually runs the facilitator as a separate service the resource
-server calls). The payment mechanism itself — a signed EIP-3009 authorization a
-third party submits — matches production x402. See
-[`docs/x402-demo.md`](docs/x402-demo.md) for details.
+Mainnet is a config swap (CDP facilitator + `eip155:8453`); managed custody is the
+main remaining piece for real agents.
 
 ## Formatting
 

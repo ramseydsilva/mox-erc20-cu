@@ -23,8 +23,7 @@ from x402.http.clients.requests import x402_requests
 from x402.mechanisms.evm.exact.register import register_exact_evm_client
 from x402.mechanisms.evm.signers import EthAccountSigner
 
-from apps.buyer.mandate import Mandate
-from market import PaymentDeclined  # canonical decline signal (shared with the loop)
+from apps.buyer.mandate import Mandate, PaymentDeclined
 
 DEFAULT_NETWORK = "eip155:84532"
 USDC_DECIMALS = 6

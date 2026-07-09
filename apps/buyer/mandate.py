@@ -15,6 +15,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 
+class PaymentDeclined(Exception):
+    """Raised when a payment is refused — by the mandate, or by the rails."""
+
+
 @dataclass
 class SpendingPolicy:
     """The limits an operator sets. ``None`` means unlimited for that dimension."""

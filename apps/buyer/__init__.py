@@ -6,7 +6,8 @@ the official x402 client (``X402BuyerClient``), enforcing an optional spending
 settles and pays gas.
 """
 
-from apps.buyer.mandate import Mandate, SpendingPolicy
+from apps.buyer.mandate import Mandate, PaymentDeclined, SpendingPolicy
 from apps.buyer.x402_client import PurchaseOutcome, X402BuyerClient
 
-__all__ = ["X402BuyerClient", "PurchaseOutcome", "Mandate", "SpendingPolicy"]
+__all__ = ["X402BuyerClient", "PurchaseOutcome", "Mandate", "SpendingPolicy",
+           "PaymentDeclined"]

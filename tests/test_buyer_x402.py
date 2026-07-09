@@ -10,10 +10,15 @@ import pytest
 import uvicorn
 from eth_account import Account
 
-from apps.buyer import Mandate, PurchaseOutcome, SpendingPolicy, X402BuyerClient
+from apps.buyer import (
+    Mandate,
+    PaymentDeclined,
+    PurchaseOutcome,
+    SpendingPolicy,
+    X402BuyerClient,
+)
 from apps.seller.x402_app import build_x402_seller_app
 from apps.testing import FakeFacilitatorClient
-from market import PaymentDeclined
 from market.catalog import insight_service
 from market.reservations import restaurant_service
 
