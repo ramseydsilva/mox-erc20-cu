@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import time
 
 from eth_account import Account
 from web3 import Web3
@@ -29,11 +30,23 @@ INITIAL_SUPPLY_TOKENS = 1_000_000  # "$1M" of 18-decimals SNEK-as-test-USD
 DEFAULT_BUYER_FUND_USD = 100.0
 
 
+def _connect(rpc_url: str, timeout_s: float = 60.0) -> Web3:
+    """Wait for the RPC to come up (the anvil sidecar may start after us)."""
+    w3 = Web3(Web3.HTTPProvider(rpc_url))
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            if w3.is_connected():
+                return w3
+        except Exception:  # noqa: BLE001 - connection refused while booting
+            pass
+        time.sleep(1)
+    raise SystemExit(f"no RPC at {rpc_url} — start `anvil` first (or set RPC_URL)")
+
+
 def deploy_token(rpc_url: str, deployer_key: str) -> str:
     artifact = json.loads(ARTIFACT.read_text())
-    w3 = Web3(Web3.HTTPProvider(rpc_url))
-    if not w3.is_connected():
-        raise SystemExit(f"no RPC at {rpc_url} — start `anvil` first (or set RPC_URL)")
+    w3 = _connect(rpc_url)
     deployer = Account.from_key(deployer_key)
     contract = w3.eth.contract(abi=artifact["abi"], bytecode=artifact["bytecode"])
     tx = contract.constructor(INITIAL_SUPPLY_TOKENS * 10**18).build_transaction({
@@ -49,6 +62,17 @@ def deploy_token(rpc_url: str, deployer_key: str) -> str:
 def main() -> None:
     rpc_url = os.environ.get("RPC_URL", DEFAULT_RPC_URL)
     key = os.environ.get("FACILITATOR_KEY", ANVIL_KEY_0)
+
+    # Idempotent boot: when TOKEN_ADDRESS is pinned (the pod hardcodes the
+    # deterministic nonce-0 address) and code is already there, don't redeploy
+    # — a container restart against a still-running chain reuses the token.
+    pinned = os.environ.get("TOKEN_ADDRESS")
+    if pinned:
+        w3 = _connect(rpc_url)
+        if w3.eth.get_code(Web3.to_checksum_address(pinned)):
+            print(f"SNEK already deployed at {pinned} — reusing")
+            return
+
     token = deploy_token(rpc_url, key)
     print(f"SNEK (EIP-3009 test-USD) deployed at {token}")
 
