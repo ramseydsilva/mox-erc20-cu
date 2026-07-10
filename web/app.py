@@ -66,13 +66,18 @@ def _bring_up() -> AppState:
         services=[insight_service(), restaurant_service()],
         facilitator=facilitator, network=network, landing_html=LANDING_HTML,
     )
-    seller_port = _free_port()
-    seller_srv = _serve(seller_app, "127.0.0.1", seller_port)
+    # Bind host/port are overridable so a deployment can expose the seller and
+    # gateway behind their own ingress hosts; defaults stay loopback + free
+    # port. Internal URLs always use loopback regardless of the bind host.
+    seller_host = os.environ.get("AIWALLET_SELLER_HOST", "127.0.0.1")
+    seller_port = int(os.environ.get("AIWALLET_SELLER_PORT", "0")) or _free_port()
+    seller_srv = _serve(seller_app, seller_host, seller_port)
     seller_url = f"http://127.0.0.1:{seller_port}"
 
     gw_app = build_gateway_app(sellers={SELLER_ID: seller_url})
-    gw_port = _free_port()
-    gw_srv = _serve(gw_app, "127.0.0.1", gw_port)
+    gw_host = os.environ.get("AIWALLET_GATEWAY_HOST", "127.0.0.1")
+    gw_port = int(os.environ.get("AIWALLET_GATEWAY_PORT", "0")) or _free_port()
+    gw_srv = _serve(gw_app, gw_host, gw_port)
     gateway_url = f"http://127.0.0.1:{gw_port}"
 
     market = X402BuyerClient(Account.create(), f"{gateway_url}/directory",
