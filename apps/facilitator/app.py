@@ -35,8 +35,14 @@ class Event(BaseModel):
     text: str
 
 
-def build_gateway_app(*, sellers: dict[str, str]) -> FastAPI:
-    """``sellers`` maps a seller_id to that seller service's base URL."""
+def build_gateway_app(*, sellers: dict[str, str],
+                      public_urls: dict[str, str] | None = None) -> FastAPI:
+    """``sellers`` maps a seller_id to that seller service's base URL.
+
+    ``public_urls`` optionally overrides the *advertised* base per seller, for
+    when the URL we fetch the catalog from (e.g. an in-pod loopback) is not
+    the one buyers should pay at.
+    """
     app = FastAPI(title="Facilitator gateway")
 
     events: deque[dict] = deque(maxlen=500)
@@ -64,13 +70,14 @@ def build_gateway_app(*, sellers: dict[str, str]) -> FastAPI:
                 cat = requests.get(f"{base}/services", timeout=_TIMEOUT).json()
             except Exception:  # noqa: BLE001 - a down seller shouldn't break discovery
                 continue
+            advertised = (public_urls or {}).get(seller_id, base)
             for svc in cat.get("services", []):
                 services.append({
                     "seller_id": seller_id,
                     "seller_name": cat.get("seller"),
                     "seller_wallet": cat.get("wallet"),
                     # Absolute: the buyer pays the seller directly (canonical x402).
-                    "buy_url": f"{base}{svc['resource']}",
+                    "buy_url": f"{advertised}{svc['resource']}",
                     **svc,
                 })
         return {"services": services}

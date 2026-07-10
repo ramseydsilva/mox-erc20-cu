@@ -74,7 +74,14 @@ def _bring_up() -> AppState:
     seller_srv = _serve(seller_app, seller_host, seller_port)
     seller_url = f"http://127.0.0.1:{seller_port}"
 
-    gw_app = build_gateway_app(sellers={SELLER_ID: seller_url})
+    # Advertise the seller's public URL in the directory when deployed behind
+    # an ingress host (buyers pay the seller directly, so the advertised URL
+    # must be reachable from wherever the buyer runs).
+    seller_public = os.environ.get("AIWALLET_SELLER_PUBLIC_URL", "").rstrip("/")
+    gw_app = build_gateway_app(
+        sellers={SELLER_ID: seller_url},
+        public_urls={SELLER_ID: seller_public} if seller_public else None,
+    )
     gw_host = os.environ.get("AIWALLET_GATEWAY_HOST", "127.0.0.1")
     gw_port = int(os.environ.get("AIWALLET_GATEWAY_PORT", "0")) or _free_port()
     gw_srv = _serve(gw_app, gw_host, gw_port)
