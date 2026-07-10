@@ -11,6 +11,7 @@ handles the money; this is purely the seller's product definition, consumed by
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Callable, Union
 
@@ -18,6 +19,9 @@ from typing import Callable, Union
 Price = Union[str, Callable[[dict], str]]
 
 INSIGHT_PATH = "/insight"
+# Tunable so faucet-funded live runs can charge dimes instead of dollars
+# (e.g. INSIGHT_PRICE='$0.10'). Default matches the tests and offline demo.
+INSIGHT_PRICE = os.environ.get("INSIGHT_PRICE", "$10.00")
 
 
 @dataclass
@@ -53,7 +57,7 @@ def insight_service() -> Service:
         resource=INSIGHT_PATH,
         name="Market insight",
         fulfill=fulfill,
-        price="$10.00",
+        price=INSIGHT_PRICE,
         kind="flat",
         description="One premium market-insight report, machine-readable.",
     )

@@ -5,6 +5,9 @@
 - ``live``: the SDK's ``HTTPFacilitatorClient`` pointed at a real facilitator —
   the free ``x402.org`` facilitator on testnet, or Coinbase's CDP facilitator on
   mainnet (which needs CDP API keys, supplied via ``auth`` later).
+- ``chain``: the SDK's *own* facilitator run in-process against an EVM RPC you
+  control (local anvil, Tenderly Virtual TestNet). Real verification and real
+  on-chain settlement; see ``apps/chain.py`` for the environment it reads.
 """
 
 from __future__ import annotations
@@ -19,8 +22,12 @@ def make_facilitator_client(mode: str = "offline", *, network: str = DEFAULT_NET
         from x402.http import FacilitatorConfig, HTTPFacilitatorClient
 
         return HTTPFacilitatorClient(FacilitatorConfig(url=url or TESTNET_FACILITATOR_URL))
+    if mode == "chain":
+        from apps.chain import chain_settings_from_env, make_chain_facilitator
+
+        return make_chain_facilitator(chain_settings_from_env())
     if mode == "offline":
         from apps.testing import FakeFacilitatorClient
 
         return FakeFacilitatorClient(network)
-    raise ValueError(f"unknown facilitator mode {mode!r} (use 'offline' or 'live')")
+    raise ValueError(f"unknown facilitator mode {mode!r} (use 'offline', 'chain' or 'live')")

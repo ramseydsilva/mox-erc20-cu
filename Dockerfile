@@ -1,8 +1,9 @@
 # ai-wallet — the x402 Agent Payments Console.
 #
-# The container bundles everything the one-command demo needs: the Python app,
-# its dependencies, the compiled SNEK token artifact, and the `anvil` binary
-# (the app starts a throwaway local chain and deploys SNEK on boot). State is
+# The container bundles everything the demo needs: the Python app, its
+# dependencies, the compiled SNEK token artifact, and the `anvil` binary
+# (unused in the default offline mode — kept for MODE=chain, which settles
+# for real on a throwaway local chain; see docs/dev-chains.md). State is
 # ephemeral and resets on every restart — fine for a demo.
 FROM python:3.12-slim
 

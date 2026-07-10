@@ -41,9 +41,16 @@ uv sync
 # offline (default): fake facilitator, no chain, no network, no funded wallet
 uv run python -m apps.demo
 
+# chain: REAL on-chain settlement on a chain you control (local anvil, Tenderly)
+anvil &  uv run python -m script.setup_chain   # deploys the EIP-3009 token
+MODE=chain TOKEN_ADDRESS=0x<printed-above> uv run python -m apps.demo
+
 # live: settle real testnet USDC on Base Sepolia via x402.org
 MODE=live BUYER_KEY=0x<key-holding-base-sepolia-USDC> uv run python -m apps.demo
 ```
+
+The three modes and how to move between them (anvil → Tenderly → Base Sepolia)
+are documented in [`docs/dev-chains.md`](docs/dev-chains.md).
 
 It starts the seller + gateway, runs one purchase (a scripted booking, or an
 autonomous Claude run with `ANTHROPIC_API_KEY`/`GOAL` set), and leaves the

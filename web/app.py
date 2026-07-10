@@ -49,6 +49,7 @@ class AppState:
     registry: AgentRegistry
     market: X402BuyerClient  # shared, no-mandate client for discovery + quotes
     servers: list
+    chain: object | None = None  # ChainSettings when MODE=chain, else None
 
 
 state: AppState | None = None
@@ -56,9 +57,17 @@ state: AppState | None = None
 
 def _bring_up() -> AppState:
     mode = os.environ.get("MODE", "offline")
-    network = os.environ.get("NETWORK", DEFAULT_NETWORK)
-    facilitator = make_facilitator_client(mode, network=network,
-                                          url=os.environ.get("FACILITATOR_URL"))
+    chain = None
+    if mode == "chain":
+        from apps.chain import chain_settings_from_env, make_chain_facilitator
+
+        chain = chain_settings_from_env()
+        network = chain.network
+        facilitator = make_chain_facilitator(chain)
+    else:
+        network = os.environ.get("NETWORK", DEFAULT_NETWORK)
+        facilitator = make_facilitator_client(mode, network=network,
+                                              url=os.environ.get("FACILITATOR_URL"))
     seller_wallet = os.environ.get("SELLER_WALLET") or Account.create().address
 
     seller_app = build_x402_seller_app(
@@ -92,7 +101,7 @@ def _bring_up() -> AppState:
     return AppState(seller_wallet=seller_wallet, seller_url=seller_url,
                     gateway_url=gateway_url, network=network, mode=mode,
                     registry=AgentRegistry(), market=market,
-                    servers=[seller_srv, gw_srv])
+                    servers=[seller_srv, gw_srv], chain=chain)
 
 
 @asynccontextmanager
@@ -196,7 +205,19 @@ def list_agents():
 
 @app.post("/api/agents")
 def create_agent(body: CreateAgent):
-    return _state().registry.create(body.name).to_json()
+    s = _state()
+    agent = s.registry.create(body.name)
+    if s.chain is not None:
+        # Throwaway dev chain: bankroll the fresh wallet from the deployer so
+        # the agent can actually buy. Real funds never work this way — in live
+        # mode the wallet must be funded externally (faucet).
+        from apps.chain import fund_wallet
+
+        amount = float(os.environ.get("AGENT_FUND_USD", "100"))
+        if amount > 0:
+            fund_wallet(s.chain, s.chain.facilitator_key, agent.address, amount)
+            agent.log("system", f"funded with ${amount:g} test-USD on {s.chain.network}")
+    return agent.to_json()
 
 
 @app.get("/api/agents/{agent_id}")

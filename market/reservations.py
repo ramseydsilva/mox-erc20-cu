@@ -11,13 +11,17 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import os
 
 from market.catalog import Service
 
 RESERVE_PATH = "/reserve"
 RESTAURANT_NAME = "The Gilded Fork"
-BASE_FEE_USD = 12  # base booking fee, whole dollars
-PER_GUEST_USD = 2
+# Tunable so faucet-funded live runs can charge a dollar or two per booking
+# (e.g. RESERVE_BASE_FEE_USD=1 RESERVE_PER_GUEST_USD=0.25). Quotes stay in
+# whole dollars; defaults match the tests ("a Friday dinner for two is $31").
+BASE_FEE_USD = float(os.environ.get("RESERVE_BASE_FEE_USD", "12"))
+PER_GUEST_USD = float(os.environ.get("RESERVE_PER_GUEST_USD", "2"))
 
 
 def quote_dollars(date_str, time_str, party) -> tuple[int, str]:

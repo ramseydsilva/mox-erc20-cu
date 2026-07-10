@@ -29,6 +29,15 @@ DEFAULT_NETWORK = "eip155:84532"
 USDC_DECIMALS = 6
 
 
+def _asset_decimals(network: str) -> int:
+    """Decimals of the settlement asset on ``network`` (USDC's 6 on the public
+    networks; whatever the registered token uses on a MODE=chain dev chain)."""
+    from x402.mechanisms.evm.constants import NETWORK_CONFIGS
+
+    config = NETWORK_CONFIGS.get(network) or {}
+    return config.get("default_asset", {}).get("decimals", USDC_DECIMALS)
+
+
 @dataclass
 class PurchaseOutcome:
     paid_usd: float
@@ -69,7 +78,7 @@ class X402BuyerClient:
         accept = reqs["accepts"][0]
         atomic = int(accept["amount"])
         return {
-            "price_usd": atomic / 10**USDC_DECIMALS,
+            "price_usd": atomic / 10**_asset_decimals(self._network),
             "price_atomic": atomic,
             "pay_to": accept["payTo"],
             "asset": accept["asset"],

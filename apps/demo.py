@@ -138,17 +138,32 @@ def run_demo_purchase(topo: Topology, *, log) -> dict:
 
 def main():
     mode = os.environ.get("MODE", "offline")
-    network = os.environ.get("NETWORK", DEFAULT_NETWORK)
 
     def console(actor, text):
         print(f"  [{actor:11}] {text}")
 
     print(f"Bringing up the x402 marketplace demo ({mode})…")
-    facilitator = make_facilitator_client(mode, network=network,
-                                          url=os.environ.get("FACILITATOR_URL"))
+    if mode == "chain":
+        from apps.chain import chain_settings_from_env, fund_wallet, make_chain_facilitator
+
+        chain = chain_settings_from_env()
+        network = chain.network
+        facilitator = make_chain_facilitator(chain)
+    else:
+        chain = None
+        network = os.environ.get("NETWORK", DEFAULT_NETWORK)
+        facilitator = make_facilitator_client(mode, network=network,
+                                              url=os.environ.get("FACILITATOR_URL"))
     seller_wallet = os.environ.get("SELLER_WALLET") or Account.create().address
     if mode == "live":
         buyer_account = Account.from_key(os.environ["BUYER_KEY"])  # must hold testnet USDC
+    elif mode == "chain":
+        # Bring your own funded key, or let the deployer bankroll a fresh one.
+        key = os.environ.get("BUYER_KEY")
+        buyer_account = Account.from_key(key) if key else Account.create()
+        if not key:
+            fund_wallet(chain, chain.facilitator_key, buyer_account.address, 100.0)
+            console("system", f"funded buyer {buyer_account.address} with $100 test-USD")
     else:
         buyer_account = Account.create()
 

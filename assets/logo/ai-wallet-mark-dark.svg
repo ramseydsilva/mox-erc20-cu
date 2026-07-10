@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>ai-wallet mark (dark ground)</title>
+  <line x1="100" y1="128" x2="198" y2="128" stroke="#E8EDF6" stroke-width="16" stroke-linecap="round"/>
+  <path d="M180 152 L180 168 A36 36 0 0 1 144 204 L64 204 A36 36 0 0 1 28 168 L28 88 A36 36 0 0 1 64 52 L144 52 A36 36 0 0 1 180 88 L180 104"
+        fill="none" stroke="#E8EDF6" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="96" cy="128" r="36" fill="#5B9BE6"/>
+  <circle cx="228" cy="128" r="13" fill="#5B9BE6"/>
+</svg>

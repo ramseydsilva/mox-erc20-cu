@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <title>ai-wallet — autonomous agent payments over x402</title>
+  <rect width="1280" height="640" fill="#0B1830"/>
+  <g transform="translate(499 64) scale(1.1)">
+    <line x1="100" y1="128" x2="198" y2="128" stroke="#E8EDF6" stroke-width="16" stroke-linecap="round"/>
+    <path d="M180 152 L180 168 A36 36 0 0 1 144 204 L64 204 A36 36 0 0 1 28 168 L28 88 A36 36 0 0 1 64 52 L144 52 A36 36 0 0 1 180 88 L180 104"
+          fill="none" stroke="#E8EDF6" stroke-width="16" stroke-linecap="round"/>
+    <circle cx="96" cy="128" r="36" fill="#5B9BE6"/>
+    <circle cx="228" cy="128" r="13" fill="#5B9BE6"/>
+  </g>
+  <text x="640" y="470" text-anchor="middle"
+        font-family="'JetBrains Mono','SF Mono','Cascadia Mono',Menlo,Consolas,ui-monospace,monospace"
+        font-size="76" font-weight="700" fill="#E8EDF6">ai<tspan fill="#5B9BE6">-</tspan>wallet</text>
+  <text x="640" y="532" text-anchor="middle"
+        font-family="'JetBrains Mono','SF Mono','Cascadia Mono',Menlo,Consolas,ui-monospace,monospace"
+        font-size="23" letter-spacing="5" fill="#7FA6D9">AUTONOMOUS AGENT PAYMENTS OVER X402</text>
+</svg>
