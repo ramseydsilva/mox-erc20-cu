@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from apps.buyer import PaymentDeclined, SpendingPolicy, X402BuyerClient
-from apps.demo import _free_port, _serve
+from apps.demo import _free_port, _poster, _serve
 from apps.facilitator.app import build_gateway_app
 from apps.seller.facilitator_client import DEFAULT_NETWORK, make_facilitator_client
 from apps.seller.x402_app import build_x402_seller_app
@@ -150,8 +150,11 @@ def _catalog(s: AppState) -> dict[str, dict]:
 
 
 def _buyer_for(s: AppState, agent) -> X402BuyerClient:
+    # Stream each activity line to the gateway too, so the public observer
+    # dashboard shows console-driven purchases live.
     return X402BuyerClient(agent.account, f"{s.gateway_url}/directory",
-                           log=agent.log, mandate=agent.mandate, network=s.network)
+                           log=_poster(s.gateway_url, agent.log),
+                           mandate=agent.mandate, network=s.network)
 
 
 def _events_since(agent, before: int) -> list[dict]:
