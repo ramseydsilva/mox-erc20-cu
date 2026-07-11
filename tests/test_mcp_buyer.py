@@ -73,7 +73,8 @@ def test_buy_settles_and_links_explorer(seller):
     assert out["resource"]["report"]
 
     info = wallet_info(s)
-    assert info["mandate"]["spent_this_session_usd"] == 10.0
+    assert info["mandate"]["spent_usd"] == 10.0
+    assert info["mandate"]["source"] == "local (self-governed)"
     assert info["balance_usd"] is None  # RPC unreachable is non-fatal
 
 
