@@ -67,6 +67,21 @@ mandate before the agent signs.
 uv run python -m web.app     # offline by default; then open http://127.0.0.1:8000
 ```
 
+## The buyer MCP server
+
+Give Claude Code (or any MCP client) a wallet and a mandate: `apps/mcp_buyer.py`
+exposes `wallet` / `discover` / `quote` / `buy` tools, checks the mandate before
+signing, self-funds from the faucet, and links every settlement to the explorer.
+This repo's `.mcp.json` wires it up automatically for Claude Code sessions in
+this directory; elsewhere:
+
+```bash
+claude mcp add ai-wallet-buyer -- uv --directory /path/to/ai-wallet run python -m apps.mcp_buyer
+```
+
+Defaults target the deployed demo stack; mandate knobs:
+`MANDATE_MAX_PER_PAYMENT_USD`, `MANDATE_DAILY_CAP_USD`, `MANDATE_ALLOWED_SELLERS`.
+
 ## Tests
 
 Everything runs offline (no network, no API key, no funded wallet):

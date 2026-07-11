@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "agnic": {
+      "type": "http",
+      "url": "https://mcp.agnicpay.xyz/sse",
+      "headers": {
+        "Authorization": "Bearer ${AGNIC_API_KEY}"
+      }
+    },
+    "ai-wallet-buyer": {
+      "command": "uv",
+      "args": ["run", "python", "-m", "apps.mcp_buyer"]
+    }
+  }
+}
