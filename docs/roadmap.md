@@ -13,6 +13,8 @@ Where the project stands and what ships next, in order. Issue numbers refer to
 | Migration to the **official x402 SDK**; settlement on real rails (x402.org / CDP), gateway out of the funds path | PRs #21–#25 |
 | `MODE=chain`: real on-chain settlement on a chain you control; anvil/Tenderly; E2E tests | — |
 | Deployed stack: console (SSO) · observer · seller · **public chain RPC** · Otterscan explorer · SNEK faucet · hackathon hub | ai-wallet/observer/restaurant/rpc/explorer/faucet/hackathon`.ramseydsilva.com` |
+| **Buyer MCP server**: Claude Code buys under a mandate; keys + policy on the user's machine | #26 (closed) |
+| **Console as control plane**: wallet-signature agent auth, remote mandates (expiry + intent), live tighten/revoke | #27 (closed) — first slices of #12 and #10 |
 
 ## Phase 0 — proof on public rails *(closes #9)*
 
@@ -20,24 +22,7 @@ One verified live purchase on **Base Sepolia**: `MODE=live` with a
 faucet-funded buyer key and dime-sized prices, Basescan link as the receipt.
 Everything is wired; this is a run, not a build.
 
-## Phase 1 — buyer MCP server, local mandate *(#26)*
-
-The demo centerpiece: Claude Code (or any MCP client) discovers The Gilded
-Fork, gets a quote, and pays it — the existing buyer + mandate stack wrapped
-as a local MCP server, keys and policy on the user's machine, settlement
-appearing live on the observer and explorer. Includes the denial beat: a
-purchase over the cap is refused at the signing boundary with the mandate's
-reason.
-
-## Phase 2 — console as mandate control plane *(#27, advances #12)*
-
-Agents run anywhere; governance lives in the console. The MCP agent
-authenticates with a **wallet signature** (the key it pays with is its
-identity), pulls its mandate from the console, and reports every spend. Three
-auth planes, kept distinct: humans → Keycloak SSO; agents → wallet signature;
-payments → the x402 signature itself.
-
-## Phase 3 — paid MCP tools, seller side *(#6)*
+## Next — paid MCP tools, seller side *(#6)*
 
 The counterpart: expose seller services as MCP tools gated by HTTP 402, so an
 agent pays per call. With #26 this completes the loop — agents both buy and
