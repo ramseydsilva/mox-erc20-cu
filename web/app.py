@@ -15,13 +15,17 @@ wallet must then hold a little testnet USDC).
 from __future__ import annotations
 
 import os
+import secrets
 import sys
+import threading
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from eth_account import Account
-from fastapi import FastAPI, HTTPException
+from eth_account.messages import encode_defunct
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -133,12 +137,34 @@ def _state() -> AppState:
 # --------------------------------------------------------------------------- #
 class CreateAgent(BaseModel):
     name: str = ""
+    # When set, register an *external* agent by wallet address — the console
+    # governs its mandate; the agent keeps its own key (see /api/auth).
+    address: str = ""
 
 
 class PolicyUpdate(BaseModel):
     max_per_payment_usd: float | None = None
     daily_cap_usd: float | None = None
     allowed_sellers: list[str] = []
+    # Mandate lifetime in hours from now (None = no expiry) and a
+    # human-readable purpose shown wherever the mandate is displayed.
+    expires_in_hours: float | None = None
+    intent: str | None = None
+
+
+class AuthChallenge(BaseModel):
+    address: str
+
+
+class AuthVerify(BaseModel):
+    address: str
+    signature: str
+
+
+class SpendReport(BaseModel):
+    price_usd: float
+    resource: str = ""
+    tx_hash: str = ""
 
 
 class Pay(BaseModel):
@@ -159,6 +185,9 @@ def _catalog(s: AppState) -> dict[str, dict]:
 
 
 def _buyer_for(s: AppState, agent) -> X402BuyerClient:
+    if agent.external:
+        raise HTTPException(409, "external agent — its key lives with the agent; "
+                                 "purchases run on the agent's side (e.g. the MCP buyer)")
     # Stream each activity line to the gateway too, so the public observer
     # dashboard shows console-driven purchases live.
     return X402BuyerClient(agent.account, f"{s.gateway_url}/directory",
@@ -201,6 +230,98 @@ def quote(body: Pay):
     return {"price_usd": q["price_usd"], "pay_to": q["pay_to"]}
 
 
+# --------------------------------------------------------------------------- #
+# Agent auth (wallet signature) — the control-plane handshake for EXTERNAL
+# agents. The agent proves control of its payment key by signing a one-time
+# nonce; the session token then scopes /api/agents/me/*. Humans never use
+# this — the operator UI sits behind SSO at the proxy.
+# --------------------------------------------------------------------------- #
+_AUTH_LOCK = threading.Lock()
+_CHALLENGES: dict[str, tuple[str, float]] = {}  # address -> (nonce, expires_at)
+_TOKENS: dict[str, str] = {}  # bearer token -> address
+CHALLENGE_TTL_S = 300
+
+
+def _auth_message(address: str, nonce: str) -> str:
+    return f"ai-wallet agent auth\naddress: {address.lower()}\nnonce: {nonce}"
+
+
+@app.post("/api/auth/challenge")
+def auth_challenge(body: AuthChallenge):
+    address = body.address.strip()
+    if not (address.startswith("0x") and len(address) == 42):
+        raise HTTPException(400, "address must be a 0x… EVM address")
+    nonce = secrets.token_hex(16)
+    with _AUTH_LOCK:
+        _CHALLENGES[address.lower()] = (nonce, time.time() + CHALLENGE_TTL_S)
+    return {"nonce": nonce, "message": _auth_message(address, nonce)}
+
+
+@app.post("/api/auth/verify")
+def auth_verify(body: AuthVerify):
+    with _AUTH_LOCK:
+        entry = _CHALLENGES.pop(body.address.lower(), None)  # one-time use
+    if entry is None or time.time() > entry[1]:
+        raise HTTPException(401, "no valid challenge for this address — request a new one")
+    message = _auth_message(body.address, entry[0])
+    try:
+        recovered = Account.recover_message(encode_defunct(text=message),
+                                            signature=body.signature)
+    except Exception:  # noqa: BLE001 - any malformed signature is a 401
+        raise HTTPException(401, "malformed signature") from None
+    if recovered.lower() != body.address.lower():
+        raise HTTPException(401, "signature does not match the address")
+    token = secrets.token_urlsafe(32)
+    with _AUTH_LOCK:
+        _TOKENS[token] = body.address.lower()
+    return {"token": token}
+
+
+def _agent_from_token(request: Request):
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    with _AUTH_LOCK:
+        address = _TOKENS.get(token)
+    if not address:
+        raise HTTPException(401, "invalid agent token — re-authenticate via /api/auth")
+    agent = _state().registry.get_by_address(address)
+    if agent is None:
+        raise HTTPException(410, "no mandate for this wallet — it may have been revoked")
+    return agent
+
+
+@app.get("/api/agents/me/mandate")
+def my_mandate(request: Request):
+    """The authenticated agent's current mandate — fetched fresh before every
+    purchase so grants, tightenings, and revocations take effect immediately."""
+    agent = _agent_from_token(request)
+    p = agent.mandate.policy
+    return {
+        "agent_id": agent.id,
+        "name": agent.name,
+        "policy": {
+            "max_per_payment_usd": p.max_per_payment_usd,
+            "daily_cap_usd": p.daily_cap_usd,
+            "allowed_sellers": p.allowed_sellers,
+            "expires_at": p.expires_at,
+            "intent": p.intent,
+        },
+        "spent_usd": agent.mandate.spent_usd,
+    }
+
+
+@app.post("/api/agents/me/spend")
+def report_spend(body: SpendReport, request: Request):
+    """The agent reports a settlement so the console's tally (the authoritative
+    one for the daily cap) and audit trail stay current."""
+    agent = _agent_from_token(request)
+    with agent.payment_lock:
+        agent.mandate.record(body.price_usd)
+    tx = f" · tx {body.tx_hash}" if body.tx_hash else ""
+    agent.log("buyer", f"paid ${body.price_usd:g} for "
+                       f"{body.resource or 'a service'}{tx} (agent-side purchase)")
+    return {"spent_usd": agent.mandate.spent_usd}
+
+
 @app.get("/api/agents")
 def list_agents():
     return [a.to_json() for a in _state().registry.list()]
@@ -209,6 +330,14 @@ def list_agents():
 @app.post("/api/agents")
 def create_agent(body: CreateAgent):
     s = _state()
+    if body.address:
+        address = body.address.strip()
+        if not (address.startswith("0x") and len(address) == 42):
+            raise HTTPException(400, "address must be a 0x… EVM address")
+        try:
+            return s.registry.register_external(body.name, address).to_json()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
     agent = s.registry.create(body.name)
     if s.chain is not None:
         # Throwaway dev chain: bankroll the fresh wallet from the deployer so
@@ -221,6 +350,14 @@ def create_agent(body: CreateAgent):
             fund_wallet(s.chain, s.chain.facilitator_key, agent.address, amount)
             agent.log("system", f"funded with ${amount:g} test-USD on {s.chain.network}")
     return agent.to_json()
+
+
+@app.delete("/api/agents/{agent_id}")
+def revoke_agent(agent_id: str):
+    agent = _state().registry.revoke(agent_id)
+    if agent is None:
+        raise HTTPException(404, "no such agent")
+    return {"revoked": agent_id, "address": agent.address}
 
 
 @app.get("/api/agents/{agent_id}")
@@ -240,11 +377,18 @@ def update_policy(agent_id: str, body: PolicyUpdate):
         max_per_payment_usd=body.max_per_payment_usd,
         daily_cap_usd=body.daily_cap_usd,
         allowed_sellers=[a.lower() for a in body.allowed_sellers if a],
+        expires_at=(time.time() + body.expires_in_hours * 3600
+                    if body.expires_in_hours is not None else None),
+        intent=body.intent or None,
     )
     cap = f"${body.daily_cap_usd:g}" if body.daily_cap_usd is not None else "none"
     mpp = f"${body.max_per_payment_usd:g}" if body.max_per_payment_usd is not None else "none"
+    expiry = (f", expires in {body.expires_in_hours:g}h"
+              if body.expires_in_hours is not None else "")
+    intent = f", intent: {body.intent!r}" if body.intent else ""
     agent.log("system", f"mandate updated — max/payment {mpp}, daily cap {cap}, "
-                        f"allowlist {len(agent.mandate.policy.allowed_sellers) or 'any'}")
+                        f"allowlist {len(agent.mandate.policy.allowed_sellers) or 'any'}"
+                        f"{expiry}{intent}")
     return agent.to_json()
 
 

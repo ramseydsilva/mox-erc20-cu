@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "skills": {
+    "agent-email": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "ad6c4336fe284b41510008306816a2f3bcc3d9124b0749ca8977a2e9b0d0512b"
+    },
+    "ai-gateway": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "08c3dda51b40dafbcdeabd813b6f0a25eb10e3c25d1883728202f9e311727066"
+    },
+    "authenticate-wallet": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "4def038d328da41e02a77a656e506890e35b7605c7d68bf90e4129cc207fab56"
+    },
+    "check-balance": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "d0917c312d938227f1cdeae5a4882375435fabc80cbb69720c5b85918ed788dd"
+    },
+    "fund-wallet": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "b4950b6730beb00d889fd37e2d59c83d7477f3706f7af210d7502f8ea5b1a9ec"
+    },
+    "get-agent-identity": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "48ec7363fca8296f957c120edc16e13c5428fc15e9ab1293b224ab68e6376f46"
+    },
+    "pay-for-service": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "2f78d9b6ad3aa17f8a305b70231746d89785666eadf4654d2cd9d0c0310a3a7b"
+    },
+    "search-for-service": {
+      "source": "/home/rdsilva/isc/agnic-wallet-skills",
+      "sourceType": "local",
+      "computedHash": "57c715afac5f467d20862e16d4c9f0b73276a52fb6f42c6f462b52c195535e71"
+    }
+  }
+}

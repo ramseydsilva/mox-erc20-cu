@@ -12,6 +12,7 @@ and only then pays.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 
@@ -27,6 +28,11 @@ class SpendingPolicy:
     daily_cap_usd: float | None = None
     # Lowercased recipient addresses the agent may pay. Empty => any recipient.
     allowed_sellers: list[str] = field(default_factory=list)
+    # Unix timestamp after which the mandate stops authorizing anything.
+    expires_at: float | None = None
+    # Human-readable purpose ("dinner reservations only, this week") — shown
+    # wherever the mandate is granted or displayed; advisory, not enforced.
+    intent: str | None = None
 
 
 @dataclass
@@ -40,6 +46,8 @@ class Mandate:
         """Return a human-readable denial reason, or ``None`` if the payment is
         allowed. Called with the quoted price before the buyer signs."""
         p = self.policy
+        if p.expires_at is not None and time.time() > p.expires_at:
+            return "mandate expired"
         if p.max_per_payment_usd is not None and price_usd > p.max_per_payment_usd:
             return (f"${price_usd:g} exceeds max per payment "
                     f"${p.max_per_payment_usd:g}")

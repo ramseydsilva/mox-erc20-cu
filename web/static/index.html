@@ -27,6 +27,8 @@
         <ul id="agent-list" class="agent-list"></ul>
         <form id="create-form" class="create-form">
           <input id="agent-name" type="text" placeholder="New agent name…" />
+          <input id="agent-address" type="text"
+                 placeholder="0x… wallet (optional — external agent)" />
           <button type="submit" class="btn btn-primary">Register agent</button>
         </form>
       </aside>
@@ -63,7 +65,15 @@
                 <input id="p-allowlist" type="checkbox" />
                 Only allow the listed seller
               </label>
+              <label>Intent (what it's for)
+                <input id="p-intent" type="text" placeholder="e.g. dining only, this week" />
+              </label>
+              <label>Expires in (hours, blank = never)
+                <input id="p-expiry" type="number" min="0" step="1" />
+              </label>
               <button class="btn" id="policy-btn">Save mandate</button>
+              <button class="btn" id="revoke-btn"
+                      title="Delete the agent and void its mandate immediately">Revoke agent</button>
               <div class="spent-bar" title="spent vs daily cap">
                 <div class="spent-fill" id="spent-fill"></div>
               </div>

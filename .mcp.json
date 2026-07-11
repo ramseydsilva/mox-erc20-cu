@@ -4,7 +4,7 @@
       "type": "http",
       "url": "https://mcp.agnicpay.xyz/sse",
       "headers": {
-        "Authorization": "Bearer ${AGNIC_API_KEY}"
+        "Authorization": "Bearer ${AGNIC_TOKEN}"
       }
     },
     "ai-wallet-buyer": {

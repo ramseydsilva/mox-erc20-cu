@@ -57,12 +57,16 @@ async function loadAgents() {
 async function createAgent(e) {
   e.preventDefault();
   const name = $("#agent-name").value.trim();
-  const agent = await api("POST", "/api/agents", { name });
+  const address = $("#agent-address").value.trim();
+  const agent = await api("POST", "/api/agents", { name, address });
   $("#agent-name").value = "";
+  $("#agent-address").value = "";
   selectedId = agent.id;
   await loadAgents();
   renderAgent(agent);
-  toast("Agent registered — wallet created", "ok");
+  toast(agent.external
+    ? "External agent registered — mandate governed here, keys stay with the agent"
+    : "Agent registered — wallet created", "ok");
 }
 
 /* ---------- selected agent ---------- */
@@ -82,10 +86,22 @@ function renderAgent(agent) {
   addrEl.textContent = agent.address;
   addrEl.onclick = () => { navigator.clipboard?.writeText(agent.address); toast("Address copied"); };
 
+  // external agents: keys live with the agent; the console only governs
+  const pill = $("#gasless-pill");
+  pill.textContent = agent.external
+    ? "external — keys with the agent, mandate governed here"
+    : "gasless for the agent";
+  $("#services").closest(".card")?.classList.toggle("hidden", !!agent.external);
+  $("#goal-btn").closest(".card")?.classList.toggle("hidden", !!agent.external);
+
   // mandate fields (USD)
   $("#p-max").value = agent.policy.max_per_payment_usd ?? "";
   $("#p-cap").value = agent.policy.daily_cap_usd ?? "";
   $("#p-allowlist").checked = agent.policy.allowed_sellers.length > 0;
+  $("#p-intent").value = agent.policy.intent ?? "";
+  $("#p-expiry").value = agent.policy.expires_at
+    ? Math.max(0, Math.round((agent.policy.expires_at * 1000 - Date.now()) / 3.6e6))
+    : "";
 
   // spend bar (spent vs daily cap)
   const cap = agent.policy.daily_cap_usd || 0;
@@ -100,6 +116,16 @@ function renderAgent(agent) {
 
   $("#policy-btn").onclick = () => savePolicy(agent.id);
   $("#goal-btn").onclick = () => runGoal(agent.id);
+  $("#revoke-btn").onclick = () => revokeAgent(agent.id);
+}
+
+async function revokeAgent(id) {
+  await api("DELETE", `/api/agents/${id}`);
+  selectedId = null;
+  $("#agent-detail").classList.add("hidden");
+  $("#empty-state").classList.remove("hidden");
+  await loadAgents();
+  toast("Agent revoked — its mandate is void", "ok");
 }
 
 /* ---------- marketplace ---------- */
@@ -212,6 +238,8 @@ async function savePolicy(id) {
   const agent = await api("PUT", `/api/agents/${id}/policy`, {
     max_per_payment_usd: num($("#p-max").value),
     daily_cap_usd: num($("#p-cap").value),
+    expires_in_hours: num($("#p-expiry").value),
+    intent: $("#p-intent").value.trim() || null,
     allowed_sellers: allowed,
   });
   renderAgent(agent);
