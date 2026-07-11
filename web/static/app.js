@@ -180,11 +180,29 @@ function renderActivity(activity) {
     actorEl.textContent = ev.actor;
     const textEl = document.createElement("span");
     textEl.className = `ev-text ${deny ? "ev-deny" : ""}`;
-    textEl.textContent = ev.text;
+    appendLinkified(textEl, ev.text);
     li.append(actorEl, textEl);
     ol.appendChild(li);
   }
   ol.scrollTop = ol.scrollHeight;
+}
+
+// Render text with any 66-char tx hash as an explorer link (shortened label).
+function appendLinkified(el, text) {
+  const explorer = appState && appState.explorer_url;
+  const parts = text.split(/(0x[0-9a-fA-F]{64})/g);
+  for (const part of parts) {
+    if (explorer && /^0x[0-9a-fA-F]{64}$/.test(part)) {
+      const a = document.createElement("a");
+      a.href = `${explorer}/tx/${part}`;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = `${part.slice(0, 10)}…${part.slice(-4)}`;
+      el.appendChild(a);
+    } else if (part) {
+      el.appendChild(document.createTextNode(part));
+    }
+  }
 }
 
 /* ---------- actions ---------- */

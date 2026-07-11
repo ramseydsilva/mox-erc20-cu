@@ -64,6 +64,16 @@ OBSERVER_HTML = """\
   </div>
 </div>
 <script>
+const EXPLORER = "__EXPLORER_URL__"; // injected by the gateway; "" disables links
+
+// Any full tx hash in an event becomes an explorer link (shortened label).
+function linkify(text) {
+  return text.replace(/0x[0-9a-fA-F]{64}/g, (h) =>
+    EXPLORER
+      ? `<a href="${EXPLORER}/tx/${h}" target="_blank" rel="noopener">${h.slice(0, 10)}…${h.slice(-4)}</a>`
+      : `${h.slice(0, 10)}…${h.slice(-4)}`);
+}
+
 async function loadDirectory() {
   try {
     const r = await fetch('/directory');
@@ -94,7 +104,7 @@ async function poll() {
       after = e.seq;
       const row = document.createElement('div');
       row.className = 'evt';
-      row.innerHTML = `<span class="chip ${e.actor}">${e.actor}</span><span>${e.text}</span>`;
+      row.innerHTML = `<span class="chip ${e.actor}">${e.actor}</span><span>${linkify(e.text)}</span>`;
       feed.appendChild(row);
     }
   } catch (e) { /* ignore transient errors */ }

@@ -182,6 +182,9 @@ def get_state():
         "asset_symbol": "USDC",
         "seller": s.seller_wallet,
         "services": list(_catalog(s).values()),
+        # Base URL of a block explorer for this chain, if one is deployed;
+        # the UI links settlement tx hashes to it.
+        "explorer_url": os.environ.get("EXPLORER_URL", "").rstrip("/"),
     }
 
 

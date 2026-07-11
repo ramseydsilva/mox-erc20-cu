@@ -107,14 +107,18 @@ class X402BuyerClient:
 
         receipt = _decode_receipt(r.headers.get("payment-response")) or {}
         tx = receipt.get("transaction", "")
-        self._log("facilitator", f"settled via the facilitator{f' · tx {tx[:12]}…' if tx else ''}")
+        if tx and not tx.startswith("0x"):
+            tx = "0x" + tx
+        # Log the full hash — the UIs shorten it for display and link it to
+        # the block explorer.
+        self._log("facilitator", f"settled via the facilitator{f' · tx {tx}' if tx else ''}")
         self._log("seller", f"delivered {path}")
         if self._mandate is not None:
             self._mandate.record(q["price_usd"])
         return PurchaseOutcome(
             paid_usd=q["price_usd"],
             resource=r.json(),
-            tx_hash=receipt.get("transaction"),
+            tx_hash=tx or None,
             network=receipt.get("network"),
         )
 

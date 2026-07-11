@@ -18,6 +18,7 @@ We hold no funds or keys and have no chain client.
 from __future__ import annotations
 
 import itertools
+import os
 from collections import deque
 
 import requests
@@ -36,21 +37,28 @@ class Event(BaseModel):
 
 
 def build_gateway_app(*, sellers: dict[str, str],
-                      public_urls: dict[str, str] | None = None) -> FastAPI:
+                      public_urls: dict[str, str] | None = None,
+                      explorer_url: str | None = None) -> FastAPI:
     """``sellers`` maps a seller_id to that seller service's base URL.
 
     ``public_urls`` optionally overrides the *advertised* base per seller, for
     when the URL we fetch the catalog from (e.g. an in-pod loopback) is not
-    the one buyers should pay at.
+    the one buyers should pay at. ``explorer_url`` (default: the
+    ``EXPLORER_URL`` env var) makes the observer link tx hashes to a block
+    explorer.
     """
     app = FastAPI(title="Facilitator gateway")
+
+    if explorer_url is None:
+        explorer_url = os.environ.get("EXPLORER_URL", "")
+    observer_html = OBSERVER_HTML.replace("__EXPLORER_URL__", explorer_url.rstrip("/"))
 
     events: deque[dict] = deque(maxlen=500)
     seq = itertools.count(1)
 
     @app.get("/", response_class=HTMLResponse)
     def observer():
-        return OBSERVER_HTML
+        return observer_html
 
     @app.get("/events")
     def event_feed(after: int = 0):
