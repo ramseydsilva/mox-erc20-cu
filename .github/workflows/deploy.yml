@@ -1,8 +1,8 @@
 # Build the ai-wallet image and deploy it via GitOps (same pipeline as isc).
 # On push to main or manual dispatch: build -> ECR (OIDC) -> bump tag in
-# iscadvisory/cloud -> ArgoCD rolls it out.
+# ramseydsilva/cloud -> ArgoCD rolls it out.
 #
-# Steps are inlined (previously iscadvisory/scripts build-deploy.yml): this
+# Steps are inlined (previously ramseydsilva/scripts build-deploy.yml): this
 # repo now lives under ramseydsilva, and private reusable workflows don't
 # resolve across owners.
 name: deploy
@@ -18,7 +18,7 @@ env:
   AWS_ROLE_ARN: arn:aws:iam::162613407173:role/github-actions-ci
   ECR_REPOSITORY: ai-wallet
   IMAGE_REPO_URI: 162613407173.dkr.ecr.ca-central-1.amazonaws.com/ai-wallet
-  GITOPS_REPO: iscadvisory/cloud
+  GITOPS_REPO: ramseydsilva/cloud
   GITOPS_MANIFEST: apps/workloads/apps/ai-wallet/ai-wallet.yaml
 jobs:
   build-deploy:

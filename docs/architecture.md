@@ -134,7 +134,7 @@ becomes a signature — whether you click "buy" or the autonomous agent decides 
 
 - **`Dockerfile`** — packages everything into one image: Python + the `anvil` binary +
   the compiled token. `CMD python -m web.app` boots the whole stack.
-- **Separate repo `iscadvisory/cloud`** — Kubernetes manifests (Deployment + Service +
+- **Separate repo `ramseydsilva/cloud`** — Kubernetes manifests (Deployment + Service +
   Ingress) synced by **ArgoCD** (GitOps: merge → it deploys), gated behind Keycloak
   SSO, served at `ai-wallet.ramseydsilva.com`. The autonomous agent's
   `ANTHROPIC_API_KEY` flows from AWS SSM → a Kubernetes Secret → the pod's env.
