@@ -9,7 +9,8 @@
     },
     "ai-wallet-buyer": {
       "command": "uv",
-      "args": ["run", "python", "-m", "apps.mcp_buyer"]
+      "args": ["run", "python", "-m", "apps.mcp_buyer"],
+      "env": { "CONSOLE_URL": "https://ai-wallet.ramseydsilva.com" }
     }
   }
 }
